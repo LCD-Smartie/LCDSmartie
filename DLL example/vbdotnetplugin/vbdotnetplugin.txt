@@ -1,0 +1,12 @@
+[[INFO]]
+Developer: LCD Smartie examples
+Version: 1.0
+[[END]]
+[[DEMO]]
+VB.NET reference plugin
+Echo: $dll(vbdotnetplugin,1,Hello,LCD)
+Add: $dll(vbdotnetplugin,2,12.5,7.5)
+Heart: $dll(vbdotnetplugin,3,,)
+Counter: $dll(vbdotnetplugin,4,,)
+Runtime: $dll(vbdotnetplugin,20,,)
+[[END]]

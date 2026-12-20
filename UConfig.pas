@@ -27,14 +27,16 @@ unit UConfig;
 
 interface
 
-Uses  Windows, SysUtils, Classes, comctrls, Graphics;
+Uses  Windows, SysUtils, Classes, comctrls, Graphics, SyncObjs;
 
 const
+  ConfigMoveWriteThrough = $00000008; // MOVEFILE_WRITE_THROUGH
+  LimboDevEdition = 'Limbo Dev Edition 121';
   sMyConfigFileFormatVersion = '1.0';
   sMyScreenTextSyntaxVersion = '1.0';
 
   MaxScreens = 99;
-  MaxLines = 8;
+  MaxLines = 32;
   MaxCols = 100;
   MaxThemes = 99;
   MaxActions = 99;
@@ -43,6 +45,14 @@ const
   MaxBoincAccounts = 20;
   MaxPerfCounters = 50;
   MaxSavedCustoms = 32;
+  MaxNetworkAdapterNumber = 999;
+  MaxNetworkAddressNumber = 999;
+  LegacyNetworkAdapterCount = 99;
+  DefaultGlobalGlyphs: array[1..8] of String = (
+    '$CustomChar(1,12,18,18,12,0,0,0,0)',
+    '$CustomChar(2,31,31,31,31,31,31,31,31)',
+    '$CustomChar(3,16,16,16,16,16,16,31,16)',
+    '$CustomChar(4,28,28,28,28,28,28,28,28)', '', '', '', '');
 
 type
   TScreenSize = record
@@ -79,6 +89,9 @@ type
   TScreenType = (xxNone,xxHD,xxMO,xxCF,xxHD2,xxTestDriver,xxIR,xxDLL);
 
   TCustomArray = array[0..7] of byte;
+  TGlyphBank = array[1..8] of TCustomArray;
+  TGlyphSource = (gsEmpty, gsGlobal, gsScreen);
+  TGlyphSources = array[1..8] of TGlyphSource;
 
   TScreenSettings = Record
     enabled: Boolean;
@@ -96,6 +109,9 @@ type
     center: Boolean;
     settings: TScreenSettings;
   end;
+
+  TScreenText = array[1..MaxLines] of String;
+  TActionRuleArray = array[1..MaxActions, 1..6] of String;
 
   TScreen = Record
     line: array [1..MaxLines] of TScreenLine;
@@ -132,12 +148,31 @@ type
     Instance: string;
     Format: integer;
     Scaling: integer;
+    AliasName: string;
+    Conversion, Rounding: integer;
   end;
+  TPerfSettingsArray = array[1..MaxPerfCounters] of TPerfSettings;
 
   TRSSList = record
     Names: TStringList;
     Addresses: TStringList;
   end;
+
+  TNetworkAddressMode = (namFixed, namDHCPv4, namDHCPv6);
+  TNetworkAddressSlot = record
+    Address: String;
+    Mode: TNetworkAddressMode;
+  end;
+  TNetworkAddressBindings = array of TNetworkAddressSlot;
+
+  TNetworkAdapterBinding = record
+    AdapterGuid: String;
+    LastName: String;
+    AddressBindingsInitialized: Boolean;
+    AddressSlots: TNetworkAddressBindings;
+    PreferredAddress: Integer;
+  end;
+  TNetworkAdapterBindings = array[0..MaxNetworkAdapterNumber] of TNetworkAdapterBinding;
 
   TConfig = class(TObject)
   private
@@ -146,8 +181,13 @@ type
     P_height: Integer;
     uiActionsLoaded: Cardinal;
     sFileName: String;
-    function loadINI: Boolean;
-    procedure saveINI;
+    fLoadError: String;
+    FNetworkBindings: TNetworkAdapterBindings;
+    FNetworkBindingsInitialized: Boolean;
+    FNetworkBindingsLock: TCriticalSection;
+    FPerfSettingsLock: TCriticalSection;
+    function loadINI(UseDefaults: Boolean): Boolean;
+    procedure saveINI(ReplaceExisting: Boolean);
     procedure SetScreenSize(con: Integer);
   public
     Custom_width: integer;
@@ -166,7 +206,11 @@ type
     EditFormPosWidth: integer;
     CCharFormTop: integer;
     CCharFormLeft: integer;
+    CreditsFormLeft, CreditsFormTop: Integer;
+    CopyFilesFormLeft, CopyFilesFormTop: Integer;
+    DemoColorsFormLeft, DemoColorsFormTop: Integer;
     ShowLegacyLoader: boolean;
+    DirectPluginNames: String;
 
     sSkinPath: String;
     sTrayIcon: String;
@@ -201,7 +245,7 @@ type
     ShutdownMessage: Array[1..MaxLines] of string;
     winampLocation: String;
     boincEnabled: Boolean;
-    actionsArray: Array[1..MaxActions, 1..5] of String;
+    actionsArray: TActionRuleArray;
     totalactions: Integer;
     // screen settings
     xScreenType : TScreenType;
@@ -225,19 +269,22 @@ type
     // these apply to DLL Plugin displays
     DisplayDLLName : string;
     DisplayDLLParameters : string;
+    DriverParameters: TStringList;
     DLL_Contrast: integer;
     DLL_Brightness: integer;
 
     SkinError: boolean;
     EmulateLCD : boolean;
+    DoubleMainWindowSize: Boolean;
     EnableRemoteSend: boolean;
     RemoteSendBindIP: string;
     RemoteSendPort: string;
     RemoteSendPassword: string;
     RemoteSendUseSSL: boolean;
     ActionsTimer: integer;
-    PerfSettings: Array[1..MaxPerfCounters] of TPerfSettings;
+    PerfSettings: TPerfSettingsArray;
     RSSList: TRSSList;
+    GlobalCustomCharacters: array[1..8] of String;
     SavedCustomChars: Array[0..MaxSavedCustoms -1] of TCustomArray;
     ActionIndexCol: integer;
     ActionIfCol: integer;
@@ -247,6 +294,7 @@ type
     ActionThenCol: integer;
     ActionActionCol: integer;
     ActionEnabledCol: integer;
+    ActionLiveValueCol, ActionCompareCol, ActionStateCol: Integer;
     ActionLogTop: integer;
     ActionLogLeft: integer;
     ActionLogHeight: integer;
@@ -280,25 +328,137 @@ type
     demoColE: TColor;
     demoColF: TColor;
 
+    procedure ResolveScreenGlyphs(Screen: Integer; out Glyphs: TGlyphBank;
+      out Sources: TGlyphSources);
+    procedure ResolveGlyphsForScreen(const ScreenData: TScreen; out Glyphs: TGlyphBank;
+      out Sources: TGlyphSources);
     function load: Boolean;
+    procedure CreateDefaults;
     procedure save;
+    property LoadError: String read fLoadError;
     property ScreenSize: Integer read fScreenSize write SetScreenSize;
     property width: Integer read P_width;
     property height: Integer read P_height;
     property filename: String read sFileName write sFileName;
     constructor Create(filename: String);
+    destructor Destroy; override;
+    procedure GetNetworkBindings(out Bindings: TNetworkAdapterBindings; out Initialized: Boolean);
+    procedure SetNetworkBindings(const Bindings: TNetworkAdapterBindings; Initialized: Boolean);
+    function GetNetworkBinding(Number: Integer): TNetworkAdapterBinding;
+    procedure GetPerfSettings(out Settings: TPerfSettingsArray);
+    procedure SetPerfSetting(Index: Integer; const Setting: TPerfSettings);
   end;
+
+function PerfAliasError(const AliasName: String; const Settings: TPerfSettingsArray; Slot: Integer): String;
+procedure RememberDriverParameters(Parameters: TStrings; const DriverName, Value: String);
+
+function TryParseCustomGlyphRows(const Arguments: String; out Slot: Integer;
+  out Glyph: TCustomArray): Boolean;
+function TryParseCustomGlyphDefinition(const Definition: String; out Slot: Integer;
+  out Glyph: TCustomArray): Boolean;
 
 var
   Config: TConfig;
 
 implementation
 
-uses Forms, INIFiles, StrUtils;
+uses Forms, INIFiles, StrUtils, Types, Math, UWindowPlacement;
+
+function PerfAliasError(const AliasName: String; const Settings: TPerfSettingsArray; Slot: Integer): String;
+var I: Integer;
+begin
+  Result := '';
+  if AliasName = '' then Exit;
+  if (Length(AliasName) > 32) or not (AliasName[1] in ['A'..'Z', 'a'..'z', '_']) then
+    Exit('Use up to 32 letters, digits or underscores, starting with a letter or underscore.');
+  for I := 2 to Length(AliasName) do
+    if not (AliasName[I] in ['A'..'Z', 'a'..'z', '0'..'9', '_']) then
+      Exit('Use only letters, digits or underscores in an alias.');
+  for I := 1 to High(Settings) do
+    if (I <> Slot) and SameText(Settings[I].AliasName, AliasName) then
+      Exit('Alias already belongs to slot ' + IntToStr(I) + '.');
+end;
+
+procedure RememberDriverParameters(Parameters: TStrings; const DriverName, Value: String);
+var Index: Integer;
+begin
+  if DriverName = '' then Exit;
+  Index := Parameters.IndexOfName(DriverName);
+  if Index < 0 then Parameters.Add(DriverName + '=' + Value)
+  else Parameters[Index] := DriverName + '=' + Value;
+end;
+
+function TryParseCustomGlyphRows(const Arguments: String; out Slot: Integer;
+  out Glyph: TCustomArray): Boolean;
+var
+  Parts: TStringDynArray;
+  Row, Value: Integer;
+begin
+  Result := False;
+  Parts := SplitString(Arguments, ',');
+  if (Length(Parts) <> Length(Glyph) + 1) or
+    not TryStrToInt(Trim(Parts[0]), Slot) or (Slot < 1) or (Slot > 8) then
+    Exit;
+  for Row := Low(Glyph) to High(Glyph) do
+  begin
+    if not TryStrToInt(Trim(Parts[Row + 1]), Value) or (Value < 0) or (Value > 255) then
+      Exit;
+    Glyph[Row] := Value;
+  end;
+  Result := True;
+end;
+
+function TryParseCustomGlyphDefinition(const Definition: String; out Slot: Integer;
+  out Glyph: TCustomArray): Boolean;
+const
+  Prefix = '$CustomChar(';
+var
+  First, Last: Integer;
+begin
+  Result := False;
+  First := Pos(Prefix, Definition);
+  if First = 0 then Exit;
+  Inc(First, Length(Prefix));
+  Last := PosEx(')', Definition, First);
+  if Last > First then
+    Result := TryParseCustomGlyphRows(Copy(Definition, First, Last - First), Slot, Glyph);
+end;
+
+procedure TConfig.ResolveScreenGlyphs(Screen: Integer; out Glyphs: TGlyphBank;
+  out Sources: TGlyphSources);
+begin
+  ResolveGlyphsForScreen(Self.screen[Screen], Glyphs, Sources);
+end;
+
+procedure TConfig.ResolveGlyphsForScreen(const ScreenData: TScreen;
+  out Glyphs: TGlyphBank; out Sources: TGlyphSources);
+var
+  Row, Slot: Integer;
+  Glyph: TCustomArray;
+begin
+  Glyphs := Default(TGlyphBank);
+  Sources := Default(TGlyphSources);
+  for Row := 1 to 8 do
+    if TryParseCustomGlyphDefinition(GlobalCustomCharacters[Row], Slot, Glyph) then
+    begin
+      Glyphs[Slot] := Glyph;
+      Sources[Slot] := gsGlobal;
+    end;
+  for Row := 1 to 8 do
+    if TryParseCustomGlyphDefinition(ScreenData.CustomCharacters[Row], Slot, Glyph) then
+    begin
+      Glyphs[Slot] := Glyph;
+      Sources[Slot] := gsScreen;
+    end;
+end;
 
 constructor TConfig.Create(filename: String);
 begin
-  sFileName := filename;
+  inherited Create;
+  FNetworkBindingsLock := TCriticalSection.Create;
+  FPerfSettingsLock := TCriticalSection.Create;
+  DriverParameters := TStringList.Create;
+  sFileName := ExpandFileName(filename);
   xiMinFadeContrast := 0;
   try
     GetLocaleFormatSettings(LOCALE_SYSTEM_DEFAULT, localeFormat);
@@ -307,12 +467,82 @@ begin
   end;
   RSSList.Names := TStringList.Create;
   RSSList.Addresses := TStringList.Create;
-  inherited Create();
+end;
+
+destructor TConfig.Destroy;
+begin
+  DriverParameters.Free;
+  FNetworkBindingsLock.Free;
+  FPerfSettingsLock.Free;
+  RSSList.Names.Free;
+  RSSList.Addresses.Free;
+  inherited Destroy;
+end;
+
+procedure TConfig.GetNetworkBindings(out Bindings: TNetworkAdapterBindings;
+  out Initialized: Boolean);
+begin
+  FNetworkBindingsLock.Enter;
+  try
+    Bindings := FNetworkBindings;
+    Initialized := FNetworkBindingsInitialized;
+  finally
+    FNetworkBindingsLock.Leave;
+  end;
+end;
+
+procedure TConfig.SetNetworkBindings(const Bindings: TNetworkAdapterBindings;
+  Initialized: Boolean);
+begin
+  FNetworkBindingsLock.Enter;
+  try
+    FNetworkBindings := Bindings;
+    FNetworkBindingsInitialized := Initialized;
+  finally
+    FNetworkBindingsLock.Leave;
+  end;
+end;
+
+function TConfig.GetNetworkBinding(Number: Integer): TNetworkAdapterBinding;
+begin
+  if (Number < Low(FNetworkBindings)) or (Number > High(FNetworkBindings)) then
+    raise ERangeError.Create('Network adapter number out of range');
+  FNetworkBindingsLock.Enter;
+  try
+    Result := FNetworkBindings[Number];
+  finally
+    FNetworkBindingsLock.Leave;
+  end;
+end;
+
+procedure TConfig.GetPerfSettings(out Settings: TPerfSettingsArray);
+begin
+  FPerfSettingsLock.Enter;
+  try
+    Settings := PerfSettings;
+  finally
+    FPerfSettingsLock.Leave;
+  end;
+end;
+
+procedure TConfig.SetPerfSetting(Index: Integer; const Setting: TPerfSettings);
+begin
+  if (Index < 1) or (Index > MaxPerfCounters) then Exit;
+  FPerfSettingsLock.Enter;
+  try
+    if PerfAliasError(Setting.AliasName, PerfSettings, Index) <> '' then
+      raise Exception.Create(PerfAliasError(Setting.AliasName, PerfSettings, Index));
+    PerfSettings[Index] := Setting;
+  finally
+    FPerfSettingsLock.Leave;
+  end;
 end;
 
 procedure TConfig.SetScreenSize(con: Integer);
 begin
-  fScreenSize := con;
+  Custom_width := EnsureRange(Custom_width, 1, MaxCols);
+  Custom_height := EnsureRange(Custom_height, 1, MaxLines);
+  fScreenSize := EnsureRange(con, 1, MaxScreenSizes);
   if ScreenSizes[fScreenSize].XSize >0 then
     P_width := ScreenSizes[fScreenSize].XSize
   else
@@ -325,50 +555,112 @@ begin
 end;
 
 function TConfig.load: Boolean;
-var
-  bResult1: Boolean;
 begin
-  bResult1 := false;
-  if FileExists(sFileName) then
-    bResult1 := loadINI;
-  result := bResult1;
+  fLoadError := '';
+  try
+    if not FileExists(sFileName) then
+      raise EInOutError.Create('The configuration file could not be found or accessed.');
+    Result := loadINI(False);
+  except
+    on E: Exception do
+    begin
+      fLoadError := E.Message;
+      Result := False;
+    end;
+  end;
+end;
+
+procedure TConfig.CreateDefaults;
+begin
+  loadINI(True);
+  saveINI(False);
 end;
 
 procedure TConfig.save;
 begin
-  saveINI;
+  saveINI(True);
 end;
 
-function TConfig.loadINI: Boolean;
+function TConfig.loadINI(UseDefaults: Boolean): Boolean;
 var
   initfile: TINIFile;
   ActionsCount, MailCount, ScreenCount, LineCount, boincAccountsCount, i, j: Integer;
-//  sConfigFileFormatVersion, sScreenTextSyntaxVersion: String;    // dont know why we read these as they're never used
   sScreen, sLine, sPOPAccount, sGameLine, s: String;
   iTemp: Integer;
   CCharSplit: Array of String;
+  AddressCount, AddressNumber: Integer;
+  AddressKey, AddressMode: String;
+  AdapterBindings: TNetworkAdapterBindings;
+  BindingsInitialized: Boolean;
 begin
-
+  // TIniFile strips quotes as expected by existing LCD Smartie configurations.
+  if UseDefaults then
+    initfile := TIniFile.Create('')
+  else
+    initfile := TIniFile.Create(sFileName);
   try
-    // We can't use the faster TMemINIFile - because it leaves quoted strings
-    initfile := TINIFile.Create(sFileName);
-  except
-    result := false;
-    Exit;
+    if not UseDefaults then
+    begin
+      if initfile.ValueExists('Versions', 'ConfigFileFormat') then
+      begin
+        if not (initfile.ValueExists('General Settings', 'Size') and
+                initfile.SectionExists('Communication Settings') and
+                initfile.SectionExists('Screen 01')) then
+          raise EInOutError.Create('The LCD Smartie configuration is incomplete.');
+      end
+      else if not (initfile.ValueExists('General Settings', 'Size') or
+                   initfile.ValueExists('Communication Settings', 'DisplayDLLName') or
+                   initfile.ValueExists('Screen 01', 'Enabled') or
+                   initfile.ValueExists('Screen 01', 'Text01')) then
+        raise EInOutError.Create('No LCD Smartie settings were found.');
+    end;
+  BindingsInitialized := initfile.ReadBool('Network Adapters', 'Initialized', False);
+  AdapterBindings := Default(TNetworkAdapterBindings);
+  for i := Low(AdapterBindings) to High(AdapterBindings) do
+  begin
+    AdapterBindings[i].AdapterGuid := initfile.ReadString('Network Adapters', 'GUID' + IntToStr(i), '');
+    AdapterBindings[i].LastName := initfile.ReadString('Network Adapters', 'Name' + IntToStr(i), '');
+    if AdapterBindings[i].AdapterGuid <> '' then
+    begin
+      BindingsInitialized := True;
+      AddressKey := IntToStr(i);
+      if SameText(AdapterBindings[i].AdapterGuid,
+        initfile.ReadString('Network Adapter Addresses', 'GUID' + AddressKey, '')) then
+      begin
+        AdapterBindings[i].AddressBindingsInitialized :=
+          initfile.ReadBool('Network Adapter Addresses', 'Initialized' + AddressKey, False);
+        AddressCount := initfile.ReadInteger('Network Adapter Addresses', 'Count' + AddressKey, 0);
+        if (AddressCount < 0) or (AddressCount > MaxNetworkAddressNumber) then AddressCount := 0;
+        SetLength(AdapterBindings[i].AddressSlots, AddressCount);
+        for AddressNumber := 1 to AddressCount do
+        begin
+          AdapterBindings[i].AddressSlots[AddressNumber - 1].Address :=
+            initfile.ReadString('Network Adapter Addresses',
+              'IP' + AddressKey + '_' + IntToStr(AddressNumber), '');
+          AddressMode := initfile.ReadString('Network Adapter Addresses',
+            'Mode' + AddressKey + '_' + IntToStr(AddressNumber), '');
+          if SameText(AddressMode, 'DHCPv4') then
+            AdapterBindings[i].AddressSlots[AddressNumber - 1].Mode := namDHCPv4
+          else if SameText(AddressMode, 'DHCPv6') then
+            AdapterBindings[i].AddressSlots[AddressNumber - 1].Mode := namDHCPv6;
+        end;
+        AdapterBindings[i].PreferredAddress :=
+          initfile.ReadInteger('Network Adapter Addresses', 'Preferred' + AddressKey, 0);
+        if (AdapterBindings[i].PreferredAddress < 0) or
+          (AdapterBindings[i].PreferredAddress > MaxNetworkAddressNumber) then
+          AdapterBindings[i].PreferredAddress := 0;
+      end;
+    end;
   end;
-   initfile.Encoding.UTF8;
-//  sConfigFileFormatVersion := initfile.ReadString('Versions',
-//    'ConfigFileFormat', '1.0');
-//  sScreenTextSyntaxVersion := initfile.ReadString('Versions',
-//    'ScreenTextSyntax', '1.0');
+  SetNetworkBindings(AdapterBindings, BindingsInitialized);
   AppendConfigName := initfile.readbool('General Settings', 'AppendConfigName', false);
   MainFormCaption := initfile.ReadString('General Settings', 'MainFormCaption', '');
   MainFormPosTop := initfile.ReadInteger('General Settings', 'MainFormPosTop', 200);
   MainFormPosLeft := initfile.ReadInteger('General Settings', 'MainFormPosLeft', 200);
   SettingsFormPosTop := initfile.ReadInteger('General Settings', 'SettingsFormPosTop', 500);
   SettingsFormPosLeft := initfile.ReadInteger('General Settings', 'SettingsFormPosLeft', 500);
-  SettingsFormPosHeight := initfile.ReadInteger('General Settings', 'SettingsFormPosHeight', 560);
-  SettingsFormPosWidth := initfile.ReadInteger('General Settings', 'SettingsFormPosWidth', 850);
+  SettingsFormPosHeight := initfile.ReadInteger('General Settings', 'SettingsFormPosHeight', 650);
+  SettingsFormPosWidth := initfile.ReadInteger('General Settings', 'SettingsFormPosWidth', 1212);
   EditFormPosTop := initfile.ReadInteger('General Settings', 'EditFormPosTop', 600);
   EditFormPosLeft := initfile.ReadInteger('General Settings', 'EditFormPosLeft', 600);
   EditFormPosHeight := initfile.ReadInteger('General Settings', 'EditFormPosHeight', 177);
@@ -460,6 +752,10 @@ begin
   xremotehost := initFile.ReadString('Communication Settings', 'RemoteHost', 'localhost');
   DisplayDLLName := initFile.ReadString('Communication Settings', 'DisplayDLLName', '');
   DisplayDLLParameters := initFile.ReadString('Communication Settings', 'DisplayDLLParameters', 'COM1,9600,8,N,1');
+  DriverParameters.Clear;
+  initFile.ReadSectionValues('Display Driver Parameters', DriverParameters);
+  if DisplayDLLName <> '' then
+    RememberDriverParameters(DriverParameters, DisplayDLLName, DisplayDLLParameters);
 
 
   xScreenType := TScreenType(initFile.ReadInteger('General Settings', 'LCDType', 0));
@@ -482,7 +778,10 @@ begin
   // keep the next two lines before SetScreenSize()
   Custom_width := initFile.ReadInteger('General Settings', 'CustomWidth', 10);
   Custom_height := initFile.ReadInteger('General Settings', 'CustomHeight', 5);
-  SetScreenSize(initFile.ReadInteger('General Settings', 'Size', 11));
+  s := initfile.ReadString('General Settings', 'Size', '11');
+  if not TryStrToInt(s, iTemp) or (iTemp < 1) or (iTemp > MaxScreenSizes) then
+    raise EInOutError.Create('Invalid LCD size in the configuration.');
+  SetScreenSize(iTemp);
 
   xcontrast := initFile.ReadInteger('General Settings', 'Contrast', 88);
   xbrightness := initFile.ReadInteger('General Settings', 'Brightness', 26);
@@ -520,6 +819,7 @@ begin
 
 
   EmulateLCD := initFile.ReadBool('General Settings', 'EmulateLCD', false);
+  DoubleMainWindowSize := initFile.ReadBool('General Settings', 'DoubleMainWindowSize', False);
 
   for LineCount := 1 to MaxLines do
   begin
@@ -569,22 +869,24 @@ begin
   ActionThenCol := initFile.ReadInteger('Actions', 'ActionThenCol', 36);
   ActionActionCol := initFile.ReadInteger('Actions', 'ActionActionCol', 165);
   ActionEnabledCol := initFile.ReadInteger('Actions', 'ActionEnabledCol', 60);
+  ActionLiveValueCol := initFile.ReadInteger('Actions', 'ActionLiveValueCol', 100);
+  ActionCompareCol := initFile.ReadInteger('Actions', 'ActionCompareCol', 74);
+  ActionStateCol := initFile.ReadInteger('Actions', 'ActionStateCol', 120);
 
-  ActionsCount := 0;
-  repeat
-    ActionsCount := ActionsCount + 1;
-    actionsArray[ActionsCount, 1] := initfile.ReadString('Actions', 'Action' +
-      Format('%.2u', [ActionsCount], localeFormat) + 'Variable', '');
-    actionsArray[ActionsCount, 2] := initfile.ReadString('Actions', 'Action' +
-      Format('%.2u', [ActionsCount], localeFormat) + 'Condition', '0');
-    actionsArray[ActionsCount, 3] := initfile.ReadString('Actions', 'Action' +
-      Format('%.2u', [ActionsCount], localeFormat) + 'ConditionValue', '');
-    actionsArray[ActionsCount, 4] := initfile.ReadString('Actions', 'Action' +
-      Format('%.2u', [ActionsCount], localeFormat) + 'Action', '');
-    actionsArray[ActionsCount, 5] := initfile.ReadString('Actions', 'Action' +
-      Format('%.2u', [ActionsCount], localeFormat) + 'Enabled', 'True');
-  until (actionsArray[ActionsCount, 1] = '') or (ActionsCount = MaxActions);
-  totalactions := ActionsCount - 1;
+  totalactions := 0;
+  actionsArray := Default(TActionRuleArray);
+  for ActionsCount := 1 to MaxActions do
+  begin
+    s := 'Action' + Format('%.2u', [ActionsCount], localeFormat);
+    actionsArray[ActionsCount, 1] := initfile.ReadString('Actions', s + 'Variable', '');
+    if actionsArray[ActionsCount, 1] = '' then Break;
+    actionsArray[ActionsCount, 2] := initfile.ReadString('Actions', s + 'Condition', '0');
+    actionsArray[ActionsCount, 3] := initfile.ReadString('Actions', s + 'ConditionValue', '');
+    actionsArray[ActionsCount, 4] := initfile.ReadString('Actions', s + 'Action', '');
+    actionsArray[ActionsCount, 5] := initfile.ReadString('Actions', s + 'Enabled', 'True');
+    actionsArray[ActionsCount, 6] := initfile.ReadString('Actions', s + 'CompareMode', 'Auto');
+    totalactions := ActionsCount;
+  end;
   uiActionsLoaded := totalactions;
 
   // remote screen
@@ -602,6 +904,16 @@ begin
     PerfSettings[i].Instance := initfile.ReadString('PerfSettings', 'Instance'+Format('%.2u', [i], localeFormat), '');
     PerfSettings[i].Format := initfile.ReadInteger('PerfSettings', 'Format'+Format('%.2u', [i], localeFormat), 0);
     PerfSettings[i].Scaling := initfile.ReadInteger('PerfSettings', 'Scaling'+Format('%.2u', [i], localeFormat), 0);
+    PerfSettings[i].AliasName := Trim(initfile.ReadString('PerfSettings', 'Alias'+Format('%.2u', [i], localeFormat), ''));
+    PerfSettings[i].Conversion := EnsureRange(initfile.ReadInteger('PerfSettings', 'Conversion'+Format('%.2u', [i], localeFormat), 0), 0, 10);
+    PerfSettings[i].Rounding := EnsureRange(initfile.ReadInteger('PerfSettings', 'Rounding'+Format('%.2u', [i], localeFormat), 0), 0, 7);
+  end;
+  // Resolve malformed or duplicate aliases in manually edited INIs in slot order.
+  for i := MaxPerfCounters downto 1 do
+  begin
+    if (PerfSettings[i].PerfObject = '') or (PerfSettings[i].Counter = '') or
+      (PerfAliasError(PerfSettings[i].AliasName, PerfSettings, i) <> '') then
+      PerfSettings[i].AliasName := '';
   end;
 
   initfile.ReadSection('RSS', RSSList.Names);
@@ -646,6 +958,10 @@ begin
   for i := 0 to RSSList.Names.Count - 1 do
     RSSList.Addresses.Add(initfile.ReadString('RSS', RSSList.Names[i], ''));
 
+  for i := 1 to 8 do
+    GlobalCustomCharacters[i] := initfile.ReadString('Global Custom Characters',
+      'Slot' + IntToStr(i), DefaultGlobalGlyphs[i]);
+
   for i := 0 to MaxSavedCustoms -1 do
   begin
     s := initfile.ReadString('Saved Custom Characters', inttostr(i), '0 0 0 0 0 0 0 0');
@@ -675,13 +991,22 @@ begin
 
   TabsPosition := TTabPosition(initfile.ReadInteger('General Settings', 'TabsPosition', 3));
 
-  ActionLogTop := initfile.ReadInteger('General Settings', 'ActionLogTop', 0);
-  ActionLogLeft := initfile.ReadInteger('General Settings', 'ActionLogLeft', 0);
-  ActionLogHeight := initfile.ReadInteger('General Settings', 'ActionLogHeight', 400);
-  ActionLogWidth := initfile.ReadInteger('General Settings', 'ActionLogWidth', 460);
+  ActionLogTop := initfile.ReadInteger('General Settings', 'ActionLogTop', UnsetWindowPosition);
+  ActionLogLeft := initfile.ReadInteger('General Settings', 'ActionLogLeft', UnsetWindowPosition);
+  ActionLogHeight := initfile.ReadInteger('General Settings', 'ActionLogHeight', 480);
+  ActionLogWidth := initfile.ReadInteger('General Settings', 'ActionLogWidth', 1080);
 
-  CCharFormTop := initfile.ReadInteger('General Settings', 'CCharFormTop', 0);
-  CCharFormLeft := initfile.ReadInteger('General Settings', 'CCharFormLeft', 0);
+  CCharFormTop := initfile.ReadInteger('General Settings', 'CCharFormTop', UnsetWindowPosition);
+  CCharFormLeft := initfile.ReadInteger('General Settings', 'CCharFormLeft', UnsetWindowPosition);
+  if not initfile.ReadBool('Window Positions', 'GlyphPositionSaved', False) and
+    (CCharFormTop = 0) and (CCharFormLeft = 0) then
+    CCharFormLeft := UnsetWindowPosition;
+  CreditsFormLeft := initfile.ReadInteger('Window Positions', 'CreditsLeft', UnsetWindowPosition);
+  CreditsFormTop := initfile.ReadInteger('Window Positions', 'CreditsTop', UnsetWindowPosition);
+  CopyFilesFormLeft := initfile.ReadInteger('Window Positions', 'CopyFilesLeft', UnsetWindowPosition);
+  CopyFilesFormTop := initfile.ReadInteger('Window Positions', 'CopyFilesTop', UnsetWindowPosition);
+  DemoColorsFormLeft := initfile.ReadInteger('Window Positions', 'DemoColorsLeft', UnsetWindowPosition);
+  DemoColorsFormTop := initfile.ReadInteger('Window Positions', 'DemoColorsTop', UnsetWindowPosition);
 
   OneBySixteenFixup := initfile.ReadBool('General Settings', 'OneBySixteenFixup', False);
   ShowLegacyLoader := initfile.ReadBool('General Settings', 'ShowLegacyLoader', False);
@@ -696,20 +1021,65 @@ begin
   demoColE := StringToColor(initfile.ReadString('Plugin Demo Colors', 'demoColE', '$005ED6DF'));
   demoColF := StringToColor(initfile.ReadString('Plugin Demo Colors', 'demoColF', '$00C2F8C2'));
 
-  result := true;
-  initfile.Free;
+  Result := True;
+  finally
+    initfile.Free;
+  end;
 end;
 
 
 // save configuration
-procedure TConfig.saveINI;
+procedure TConfig.saveINI(ReplaceExisting: Boolean);
 var
   initfile : TMemINIFile;
   sScreen, sLine, sPOPAccount, sGameLine, tempStr: String;
   ActionsCount, MailCount, ScreenCount, LineCount, boincAccountsCount, i: Integer;
-  sPrefix: String;
+  sPrefix, TempName: String;
+  TempBuffer: array[0..MAX_PATH] of Char;
+  MoveFlags: DWORD;
+  AddressNumber: Integer;
+  AddressKey: String;
+  AdapterBindings: TNetworkAdapterBindings;
+  BindingsInitialized: Boolean;
 begin
-  initfile := TMemINIFile.Create(sFileName);
+  initfile := TMemIniFile.Create(sFileName);
+  TempName := '';
+  try
+
+  GetNetworkBindings(AdapterBindings, BindingsInitialized);
+  initfile.EraseSection('Network Adapters');
+  initfile.EraseSection('Network Adapter Addresses');
+  if BindingsInitialized then
+  begin
+    initfile.WriteBool('Network Adapters', 'Initialized', True);
+    for i := Low(AdapterBindings) to High(AdapterBindings) do
+      if AdapterBindings[i].AdapterGuid <> '' then
+      begin
+        initfile.WriteString('Network Adapters', 'GUID' + IntToStr(i), AdapterBindings[i].AdapterGuid);
+        initfile.WriteString('Network Adapters', 'Name' + IntToStr(i), AdapterBindings[i].LastName);
+        if AdapterBindings[i].AddressBindingsInitialized then
+        begin
+          AddressKey := IntToStr(i);
+          initfile.WriteString('Network Adapter Addresses', 'GUID' + AddressKey, AdapterBindings[i].AdapterGuid);
+          initfile.WriteBool('Network Adapter Addresses', 'Initialized' + AddressKey, True);
+          initfile.WriteInteger('Network Adapter Addresses', 'Preferred' + AddressKey, AdapterBindings[i].PreferredAddress);
+          initfile.WriteInteger('Network Adapter Addresses', 'Count' + AddressKey, Length(AdapterBindings[i].AddressSlots));
+          for AddressNumber := 1 to Length(AdapterBindings[i].AddressSlots) do
+            case AdapterBindings[i].AddressSlots[AddressNumber - 1].Mode of
+              namFixed:
+                if AdapterBindings[i].AddressSlots[AddressNumber - 1].Address <> '' then
+                  initfile.WriteString('Network Adapter Addresses', 'IP' + AddressKey + '_' +
+                    IntToStr(AddressNumber), AdapterBindings[i].AddressSlots[AddressNumber - 1].Address);
+              namDHCPv4:
+                initfile.WriteString('Network Adapter Addresses', 'Mode' + AddressKey + '_' +
+                  IntToStr(AddressNumber), 'DHCPv4');
+              namDHCPv6:
+                initfile.WriteString('Network Adapter Addresses', 'Mode' + AddressKey + '_' +
+                  IntToStr(AddressNumber), 'DHCPv6');
+            end;
+        end;
+      end;
+  end;
 
   initfile.WriteString('Versions', 'ConfigFileFormat',
     sMyConfigFileFormatVersion);
@@ -718,19 +1088,11 @@ begin
   initfile.WriteBool('General Settings', 'AppendConfigName', AppendConfigName);
   initfile.WriteString('General Settings', 'MainFormCaption', MainFormCaption);
 
-  // Form positions. Discard negative numbers to prevent
-  // forms displaying off screen in some situations
-  if MainFormPosTop < 0 then MainFormPosTop := 0;
   initfile.WriteInteger('General Settings', 'MainFormPosTop', MainFormPosTop);
-  if MainFormPosLeft < 0 then MainFormPosLeft := 0;
   initfile.WriteInteger('General Settings', 'MainFormPosLeft', MainFormPosLeft);
-  if SettingsFormPosTop < 0 then SettingsFormPosTop := 0;
   initfile.WriteInteger('General Settings', 'SettingsFormPosTop', SettingsFormPosTop);
-  if SettingsFormPosLeft < 0 then SettingsFormPosLeft := 0;
   initfile.WriteInteger('General Settings', 'SettingsFormPosLeft', SettingsFormPosLeft);
-  if EditFormPosTop < 0 then EditFormPosTop := 0;
   initfile.WriteInteger('General Settings', 'EditFormPosTop', EditFormPosTop);
-  if EditFormPosLeft < 0 then EditFormPosLeft := 0;
   initfile.WriteInteger('General Settings', 'EditFormPosLeft', EditFormPosLeft);
 
   initfile.WriteInteger('General Settings', 'SettingsFormPosHeight', SettingsFormPosHeight);
@@ -827,6 +1189,11 @@ begin
   initFile.WriteString('Communication Settings', 'RemoteHost', xremotehost);
   initFile.WriteString('Communication Settings', 'DisplayDLLName', DisplayDLLName);
   initFile.WriteString('Communication Settings', 'DisplayDLLParameters', DisplayDLLParameters);
+  if DisplayDLLName <> '' then
+    RememberDriverParameters(DriverParameters, DisplayDLLName, DisplayDLLParameters);
+  initFile.EraseSection('Display Driver Parameters');
+  for i := 0 to DriverParameters.Count - 1 do
+    initFile.WriteString('Display Driver Parameters', DriverParameters.Names[i], DriverParameters.ValueFromIndex[i]);
 
   initFile.WriteInteger('General Settings', 'LCDType', ord(xScreenType));
   initFile.WriteInteger('General Settings', 'Size', ScreenSize);
@@ -862,6 +1229,7 @@ begin
   initFile.WriteBool('General Settings', 'AutoStartUseTaskScheduler', bUseTaskScheduler);
 
   initFile.WriteBool('General Settings', 'EmulateLCD', EmulateLCD);
+  initFile.WriteBool('General Settings', 'DoubleMainWindowSize', DoubleMainWindowSize);
 
   for LineCount := 1 to MaxLines do
   begin
@@ -908,8 +1276,11 @@ begin
   initFile.WriteInteger('Actions', 'ActionThenCol', ActionThenCol);
   initFile.WriteInteger('Actions', 'ActionActionCol', ActionActionCol);
   initFile.WriteInteger('Actions', 'ActionEnabledCol', ActionEnabledCol);
+  initFile.WriteInteger('Actions', 'ActionLiveValueCol', ActionLiveValueCol);
+  initFile.WriteInteger('Actions', 'ActionCompareCol', ActionCompareCol);
+  initFile.WriteInteger('Actions', 'ActionStateCol', ActionStateCol);
 
-  for ActionsCount := 1 to uiActionsLoaded + 2 do
+  for ActionsCount := 1 to MaxActions do
   begin
     sPrefix := 'Action' + Format('%.2u', [ActionsCount], localeFormat);
     if (ActionsCount <= totalactions) then
@@ -920,6 +1291,7 @@ begin
         actionsArray[ActionsCount, 3]);
       initfile.WriteString('Actions', sPrefix + 'Action', actionsArray[ActionsCount, 4]);
       initfile.WriteString('Actions', sPrefix + 'Enabled', actionsArray[ActionsCount, 5]);
+      initfile.WriteString('Actions', sPrefix + 'CompareMode', actionsArray[ActionsCount, 6]);
     end
     else
     begin
@@ -927,6 +1299,8 @@ begin
       initfile.DeleteKey('Actions', sPrefix + 'Condition');
       initfile.DeleteKey('Actions', sPrefix + 'ConditionValue');
       initfile.DeleteKey('Actions', sPrefix + 'Action');
+      initfile.DeleteKey('Actions', sPrefix + 'Enabled');
+      initfile.DeleteKey('Actions', sPrefix + 'CompareMode');
     end;
   end;
   
@@ -944,12 +1318,19 @@ begin
     initfile.WriteString('PerfSettings', 'Instance'+Format('%.2u', [i], localeFormat), PerfSettings[i].Instance);
     initfile.WriteInteger('PerfSettings', 'Format'+Format('%.2u', [i], localeFormat), PerfSettings[i].Format);
     initfile.WriteInteger('PerfSettings', 'Scaling'+Format('%.2u', [i], localeFormat), PerfSettings[i].Scaling);
+    initfile.WriteString('PerfSettings', 'Alias'+Format('%.2u', [i], localeFormat), PerfSettings[i].AliasName);
+    initfile.WriteInteger('PerfSettings', 'Conversion'+Format('%.2u', [i], localeFormat), PerfSettings[i].Conversion);
+    initfile.WriteInteger('PerfSettings', 'Rounding'+Format('%.2u', [i], localeFormat), PerfSettings[i].Rounding);
   end;
 
   initfile.EraseSection('RSS');
 
   for i := 0 to RSSList.Names.Count - 1  do
     initfile.WriteString('RSS', RSSList.Names[i], RSSList.Addresses[i]);
+
+  for i := 1 to 8 do
+    initfile.WriteString('Global Custom Characters', 'Slot' + IntToStr(i),
+      GlobalCustomCharacters[i]);
 
   for i := 0 to MaxSavedCustoms -1 do
     initfile.WriteString('Saved Custom Characters', inttostr(i), inttostr(SavedCustomChars[i][0])+' '+
@@ -986,9 +1367,18 @@ begin
 
   initfile.WriteInteger('General Settings', 'CCharFormTop', CCharFormTop);
   initfile.WriteInteger('General Settings', 'CCharFormLeft', CCharFormLeft);
+  initfile.WriteBool('Window Positions', 'GlyphPositionSaved',
+    (CCharFormLeft <> UnsetWindowPosition) and (CCharFormTop <> UnsetWindowPosition));
+  initfile.WriteInteger('Window Positions', 'CreditsLeft', CreditsFormLeft);
+  initfile.WriteInteger('Window Positions', 'CreditsTop', CreditsFormTop);
+  initfile.WriteInteger('Window Positions', 'CopyFilesLeft', CopyFilesFormLeft);
+  initfile.WriteInteger('Window Positions', 'CopyFilesTop', CopyFilesFormTop);
+  initfile.WriteInteger('Window Positions', 'DemoColorsLeft', DemoColorsFormLeft);
+  initfile.WriteInteger('Window Positions', 'DemoColorsTop', DemoColorsFormTop);
 
   initfile.WriteBool('General Settings', 'OneBySixteenFixup', OneBySixteenFixup);
   initfile.WriteBool('General Settings', 'ShowLegacyLoader', ShowLegacyLoader);
+  initfile.WriteString('Plugin Execution', 'DirectPlugins', DirectPluginNames);
   initfile.WriteBool('General Settings', 'Snapping', Snapping);
   initfile.WriteInteger('General Settings', 'ExceptionOption', ExceptionOption);
   initFile.WriteString('General Settings', 'ExceptionText', ExceptionText);
@@ -999,8 +1389,21 @@ begin
   initfile.WriteString('Plugin Demo Colors', 'demoColE', ColorToString(demoColE));
   initfile.WriteString('Plugin Demo Colors', 'demoColF', ColorToString(demoColF));
 
+  if Windows.GetTempFileName(PChar(ExtractFileDir(sFileName)), 'lcd', 0, TempBuffer) = 0 then
+    RaiseLastOSError;
+  TempName := StrPas(TempBuffer);
+  initfile.Rename(TempName, False);
   initfile.UpdateFile;
-  initfile.Free;
+  MoveFlags := ConfigMoveWriteThrough;
+  if ReplaceExisting then
+    MoveFlags := MoveFlags or MOVEFILE_REPLACE_EXISTING;
+  if not MoveFileEx(PChar(TempName), PChar(sFileName), MoveFlags) then
+    RaiseLastOSError;
+  finally
+    initfile.Free;
+    if TempName <> '' then
+      SysUtils.DeleteFile(TempName);
+  end;
 
 end;
 

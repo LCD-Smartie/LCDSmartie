@@ -29,13 +29,20 @@ interface
 
 uses
   Menus, Graphics, WinampCtrl, ExtCtrls, Controls, Buttons, Classes, Forms,
-  USetup, UConfig, ULCD, UData, lcdline, UExceptionLogger, IdComponent,
+  USetup, UConfig, ULCD, UData, UActionRules, lcdline, ULCDPreview, UExceptionLogger, IdComponent,
   IdCustomTCPServer, IdTCPServer, IdContext, IdSSL, IdSSLOpenSSL, SysUtils,
   IdGlobal, IdIOHandler, IdIOHandlerStack, IdSSLOpenSSLHeaders, Windows, math,
-  URLThread, stdctrls, LazFileUtils, dateutils, RichMemo;
+  URLThread, stdctrls, LazFileUtils, dateutils, ComCtrls, ImgList, SHA1;
 
   { TLCDSmartieDisplayForm }
 type
+  TGlyphChanges = array[1..8] of Boolean;
+  TActionLogEntry = record
+    Text, TimeText, RuleText, EventText, DetailText, CommandText: String;
+    TextColor: TColor;
+  end;
+  TActionLogHistory = array[0..499] of TActionLogEntry;
+
   TActionURLThread = class(TThread)
   protected
     URLThread: TURLThread;
@@ -55,13 +62,11 @@ type
     fCaption : string;
     fTrueLCD : boolean;
     procedure SetVisible(Value : boolean);
-    procedure SetLineWidth(Value : integer);
     procedure SetCaption(Value : string);
     procedure SetLineColor(Value : TColor);
     procedure SetFontColor(Value : TColor);
   protected
     property Visible : boolean write SetVisible;
-    property LineWidth : integer write SetLineWidth;
     property Caption : string read fCaption write SetCaption;
     property LineColor : TColor write SetLineColor;
     property FontColor : TColor write SetFontColor;
@@ -166,12 +171,22 @@ type
     procedure ServerDisconnect(AContext: TIdContext);
     procedure ActionLogClear(Sender: TObject);
   private
+    FClosing: Boolean;
+    FReinitializingLCD: Boolean;
+    FMainScale: Integer;
+    FMainLCDRenderer: TLCDDotRenderer;
+    FDisplayedGlyphs: TGlyphBank;
+    FDisplayReplayCount: Integer;
+    FDisplayReplayAt: QWord;
+    FLastDisplayFrameError: String;
+    FRemoteNeedsFrame: LongInt;
+    FRemoteLastHeight: Integer;
     LineRightScrollImages: Array[1..MaxLines] of TImage;
     LineLCDPanels: Array[1..MaxLines] of TLCDLineFrame;
     xLinePanels: Array[1..Maxlines] of TPanel;
     LineLeftScrollImages: Array[1..MaxLines] of TImage;
     ScreenLCD: Array[1..MaxLines] of TOnScreenLineWrapper;
-    parsedLine: Array[1..MaxLines] of String;
+    parsedLine: TScreenText;
     scrollPos: Array[1..MaxLines] of Integer;
     Oldline: Array[1..MaxLines] of String;
     Newline: Array[1..MaxLines] of String;
@@ -183,6 +198,11 @@ type
     iSavedHeight, iSavedWidth: Integer;
     iSavedColorMode: Integer;
     didAction: Array [1..MaxActions] of Boolean;
+    FActionsEvaluating: Boolean;
+    FActionSignatures, FActionDiagnostics: array[1..MaxActions] of String;
+    FActionLastFired: array[1..MaxActions] of TDateTime;
+    FActionLogHistory: TActionLogHistory;
+    FActionLogStart, FActionLogCount, FActionLogVisible: Integer;
     file1: String;
     line2scroll: Integer;
     forgroundcoloroff, forgroundcoloron, backgroundcoloroff,
@@ -193,18 +213,20 @@ type
     TransCycle, TempTransitionTimerInterval : Integer;
     activetheme: Integer; canscroll: Boolean;
     GPO: Array [1..8] of Boolean;
-    customChars: Array [1..8, 0..7] of Byte;
-    customCharsChanged: Array [1..8] of Boolean;
+    customChars: TGlyphBank;
+    customCharsChanged: TGlyphChanges;
     doesGPOflash: Boolean;
     GPOflash, whatGPO: Integer;
     flash: Integer;
     ResetContrast: Boolean;
     flashdelay: Cardinal;
-    bNewScreen: Boolean;
+
     frozen: Boolean;
     NumberOfScreensToShift: Integer;
     iLastRandomTranCycle: Integer;
     ConfigFileName: String;
+    ExplicitConfig: Boolean;
+    BackupEligible: Boolean;
     RestartAsAdmin: boolean;
     IdTCPServer1: TIdTCPServer;
     scrollT: TDateTime;
@@ -216,13 +238,37 @@ type
     procedure DoTransitions;
     function EscapeAmp(const sStr: string):String;
     function UnescapeAmp(const sStr: string): String;
-    procedure SendCustomChars;
+    function SendCustomChars: Boolean;
+    procedure ScheduleDisplayReplay(Attempts: Integer; Delay: QWord);
+    procedure FinishDisplayFrame;
+    procedure ForceDisplayFrame;
+    procedure WriteLCDRow(Row: Integer; const Text: String);
+    procedure SendRemoteRow(Row: Integer; const Text: String);
+    procedure FlushRemoteDisplay;
+    procedure BeginDisplayShutdown;
     procedure ProcessAction(bDoAction: Boolean; sAction: String; ActionIndex: integer);
+    procedure LogActionEvent(Rule: Integer; const EventText, DetailText, CommandText: String; TextColor: TColor);
+    function ActionLogMatches(const Entry: TActionLogEntry): Boolean;
+    procedure AppendActionLogLine(const Entry: TActionLogEntry);
+    procedure UpdateActionLogCount;
+    procedure ActionLogFilterChanged(Sender: TObject);
+    procedure ActionLogClearFilter(Sender: TObject);
+    procedure ActionLogSelectItem(Sender: TObject; Item: TListItem; Selected: Boolean);
+    procedure ActionLogDrawSubItem(Sender: TCustomListView; Item: TListItem; SubItem: Integer;
+      State: TCustomDrawState; var DefaultDraw: Boolean);
+    procedure ActionLogFollowChanged(Sender: TObject);
+    procedure SetAppliedActionEnabled(Index: Integer; Enabled: Boolean);
+    procedure LoadScrollArrow(Target: TImage; const BaseName: String; Row: Integer; UseSkin: Boolean);
+    function SkinBitmapExists(const BaseName: String): Boolean;
+    function TryLoadSkinBitmap(Target: TImage; const BaseName: String): Boolean;
+    function LoadSkinAsset(Target: TImage; const BaseName: String; UseSkin: Boolean = True): Boolean;
+    procedure AssignSkinPicture(Target: TImage; Source: TPicture; NativeScale: Integer);
+    procedure UpdateDisplayCaption;
     procedure InitLCD();
     procedure FiniLCD(WriteShutdownMessage : boolean);
     procedure ResizeHeight;
     procedure ResizeWidth;
-    procedure ProcessCommandLineParams;
+    function ProcessCommandLineParams: Boolean;
     procedure AssignOnscreenDisplay(TrueLCD : boolean);
     procedure OnEndSession(Sender:Tobject);
     procedure LineLCDPanelsOnClick(Sender: Tobject);
@@ -242,19 +288,29 @@ type
     StartTime: TDATETIME;
     sSkinDir: string;
     ActionLogForm: TForm;
-    ActionLogMemo: TRichMemo;
-    ActionLogClearButton: TButton;
+    ActionLogList: TListView;
+    ActionLogDetails: TMemo;
+    ActionLogEventFilter: TComboBox;
+    ActionLogFollow: TCheckBox;
+    ActionLogClearButton, ActionLogFilterClearButton: TButton;
+    ActionLogFilter: TEdit;
+    ActionLogCountLabel: TLabel;
     CurrentScreen: integer;
     CContext: TIdContext;
+    procedure GetPreviewSkinColors(out Foreground, Background: TColor);
     procedure hidelog(Sender: TObject; var CanClose: Boolean);
     procedure SetOnscreenBacklight();
     procedure backlit(iOn: Integer = -1);
     procedure DoFullDisplayDraw;
+    procedure RefreshAppliedScreen;
+    procedure UpdateMainWindowLayout(UseSavedPosition: Boolean = False);
     procedure UpdateTimersState(InSetupState : boolean);
     procedure ChangeScreen(scr: Integer);
     procedure ResetScrollPositions;
     procedure SetupAutoStart;
     procedure ReInitLCD();
+    procedure ReconcileActionOrder(const PreviousRules: TActionRuleArray);
+    procedure EnableActionLogDuringSetup;
     procedure customchar(fline: String);
     //function ProcessTimer(AWnd: HWND; AMsg: UINT; AIDEvent: UINT_PTR; ATicks: DWORD): uint;
     property ShowTrueLCD : boolean write AssignOnscreenDisplay;
@@ -272,7 +328,7 @@ implementation
 uses
   Dialogs, ShellAPI, mmsystem, StrUtils,
   UCredits, ULCD_DLL, UUtils, lazutf8,
-  FONTMGR, InterfaceBase, Win32Int, ComObj;
+  InterfaceBase, Win32Int, ComObj, UWindowPlacement, UNetworkAdapters, Types;
 
 // power broadcast message handler
 // lazarus only supports passing certain messages so we have to implement our own handler
@@ -286,7 +342,7 @@ const
   PBT_APMRESUMESTANDBY = 8;
   PBT_APMRESUMEAUTOMATIC = $012;
 begin
-  if ( uMsg =  WM_POWERBROADCAST) then
+  if (uMsg = WM_POWERBROADCAST) and not bTerminating then
   begin
     if (wParam = PBT_APMRESUMEAUTOMATIC) or
        (wParam = PBT_APMRESUMECRITICAL) or
@@ -332,17 +388,6 @@ procedure TOnScreenLineWrapper.SetVisible(Value : boolean);
 begin
   if fTrueLCD then (fOwner^ as TLCDLineFrame).Visible := Value
   else (fOwner^ as TPanel).Visible := Value;
-end;
-
-procedure TOnScreenLineWrapper.SetLineWidth(Value : integer);
-var
-  iDelta : integer;
-begin
-  if fTrueLCD then (fOwner^ as TLCDLineFrame).LineWidth := value
-  else begin
-    iDelta := 321 - ((321 * Value) div 40);
-    (fOwner^ as TPanel).Width := 321 - iDelta;
-  end;
 end;
 
 procedure TOnScreenLineWrapper.SetCaption(Value : string);
@@ -400,7 +445,7 @@ begin
     else
     begin
       xLinePanels[loop].OnClick := LineLCDPanelsOnClick;
-      ScreenLCD[loop] := TOnScreenLineWrapper.Create(@xLinePanels[loop],TrueLCD);
+      ScreenLCD[loop] := TOnScreenLineWrapper.Create(@xLinePanels[loop],False);
     end;
     ScreenLCD[loop].visible := config.height > loop - 1;
   end;
@@ -408,19 +453,233 @@ begin
   SetOnscreenBacklight;
 end;
 
-function RunAsAdmin(const Handle: Hwnd; const Path, Params: string): Boolean;
+function OriginalStartupArguments: UnicodeString;
 var
-  sei: TShellExecuteInfoA;
+  Command: PWideChar;
+begin
+  Command := GetCommandLineW;
+  if Command^ = '"' then
+  begin
+    Inc(Command);
+    while (Command^ <> #0) and (Command^ <> '"') do
+      Inc(Command);
+    if Command^ = '"' then
+      Inc(Command);
+  end
+  else
+    while Command^ > ' ' do
+      Inc(Command);
+  Result := Command;
+end;
+
+function ConfigFileIsMissing(const FileName: String): Boolean;
+begin
+  if GetFileAttributes(PChar(FileName)) <> DWORD($FFFFFFFF) then
+    Exit(False);
+  Result := GetLastError = ERROR_FILE_NOT_FOUND;
+end;
+
+function ConfigBackupDirectory(const FileName: String): String;
+begin
+  Result := ExtractFilePath(Application.ExeName) + 'backup\' +
+    SHA1Print(SHA1String(AnsiLowerCase(ExpandFileName(FileName))));
+end;
+
+procedure ListConfigBackups(const BackupDir: String; Files: TStringList);
+var
+  Search: TSearchRec;
+begin
+  if FindFirst(BackupDir + '*.ini', faAnyFile, Search) = 0 then
+  try
+    repeat
+      if (Search.Attr and faDirectory) = 0 then
+        Files.Add(Search.Name);
+    until FindNext(Search) <> 0;
+  finally
+    SysUtils.FindClose(Search);
+  end;
+
+  Files.Sort;
+end;
+
+function LatestValidConfigBackup(const BackupDir: String): String;
+var
+  Files: TStringList;
+  Candidate: TConfig;
+  I: Integer;
+begin
+  Result := '';
+  Files := TStringList.Create;
+  try
+    ListConfigBackups(BackupDir, Files);
+    for I := Files.Count - 1 downto 0 do
+    begin
+      Candidate := TConfig.Create(BackupDir + Files[I]);
+      try
+        if Candidate.Load then
+          Exit(Candidate.FileName);
+      finally
+        Candidate.Free;
+      end;
+    end;
+  finally
+    Files.Free;
+  end;
+end;
+
+procedure RestoreConfigFile(const Source, Destination: String);
+var
+  TempBuffer: array[0..MAX_PATH] of Char;
+  TempName, DamagedName: String;
+  BackupID: TGUID;
+  Candidate: TConfig;
+  MoveFlags: DWORD;
+begin
+  if Windows.GetTempFileName(PChar(ExtractFileDir(Destination)), 'lcd', 0,
+    TempBuffer) = 0 then
+    RaiseLastOSError;
+  TempName := StrPas(TempBuffer);
+  try
+    if not CopyFile(PChar(Source), PChar(TempName), False) then
+      RaiseLastOSError;
+
+    Candidate := TConfig.Create(TempName);
+    try
+      if not Candidate.Load then
+        raise EInOutError.Create('The selected backup could not be loaded.' +
+          LineEnding + Candidate.LoadError);
+    finally
+      Candidate.Free;
+    end;
+
+    MoveFlags := ConfigMoveWriteThrough;
+    if not ConfigFileIsMissing(Destination) then
+    begin
+      if CreateGUID(BackupID) <> 0 then
+        raise EInOutError.Create('Could not allocate a name for the damaged configuration.');
+      DamagedName := Destination + '.damaged-' + GUIDToString(BackupID);
+      if not CopyFile(PChar(Destination), PChar(DamagedName), True) then
+        RaiseLastOSError;
+      MoveFlags := MoveFlags or MOVEFILE_REPLACE_EXISTING;
+    end;
+    if not MoveFileEx(PChar(TempName), PChar(Destination), MoveFlags) then
+      RaiseLastOSError;
+  finally
+    SysUtils.DeleteFile(TempName);
+  end;
+end;
+
+function RecoverConfig(Target: TConfig): Boolean;
+var
+  BackupDir, Source, Prompt: String;
+  Choice: TModalResult;
+  Picker: TOpenDialog;
+begin
+  Result := False;
+  BackupDir := IncludeTrailingPathDelimiter(ConfigBackupDirectory(Target.FileName));
+  Source := LatestValidConfigBackup(BackupDir);
+  Prompt := 'Could not load configuration:' + LineEnding + Target.FileName +
+    LineEnding + LineEnding + Target.LoadError + LineEnding + LineEnding +
+    'An existing file will be kept beside the restored profile with a .damaged suffix.' +
+    LineEnding + LineEnding;
+  if Source <> '' then
+    Choice := QuestionDlg('Recover LCD Smartie configuration',
+      Prompt + 'Recommended backup (newest valid for this profile):' + LineEnding + Source,
+      mtWarning, [mrYes, '&Restore recommended backup', mrRetry, '&Choose backup...',
+        mrCancel, 'IsDefault', 'IsCancel'], 0)
+  else
+    Choice := QuestionDlg('Recover LCD Smartie configuration',
+      Prompt + 'No valid backup for this exact path was found. You can choose an older backup manually.',
+      mtWarning, [mrRetry, '&Choose backup...', mrCancel, 'IsDefault', 'IsCancel'], 0);
+
+  if Choice = mrRetry then
+  begin
+    Picker := TOpenDialog.Create(nil);
+    try
+      Picker.Title := 'Choose a backup for ' + ExtractFileName(Target.FileName);
+      Picker.Filter := 'INI backups|*.ini|All files|*.*';
+      Picker.Options := Picker.Options + [ofFileMustExist, ofNoChangeDir];
+      if DirectoryExists(BackupDir) then
+        Picker.InitialDir := BackupDir
+      else
+        Picker.InitialDir := ExtractFilePath(Application.ExeName) + 'backup';
+      if not Picker.Execute then
+        Exit;
+      Source := Picker.FileName;
+    finally
+      Picker.Free;
+    end;
+    if QuestionDlg('Restore selected backup',
+      'Restore ' + Source + LineEnding + 'to ' + Target.FileName + '?',
+      mtWarning, [mrYes, '&Restore', mrCancel, 'IsDefault', 'IsCancel'], 0) <> mrYes then
+      Exit;
+  end
+  else if Choice <> mrYes then
+    Exit;
+
+  try
+    RestoreConfigFile(Source, Target.FileName);
+    Result := Target.Load;
+    if not Result then
+      raise EInOutError.Create(Target.LoadError);
+  except
+    on E: Exception do
+      ShowMessage('Could not restore configuration:' + LineEnding + Target.FileName +
+        LineEnding + LineEnding + E.Message);
+  end;
+end;
+
+procedure BackUpConfig(const FileName: String);
+var
+  BackupDir, Destination, TempName: String;
+  BackupID: TGUID;
+  Files: TStringList;
+begin
+  BackupDir := IncludeTrailingPathDelimiter(ConfigBackupDirectory(FileName));
+  if not ForceDirectories(BackupDir) then
+    raise EInOutError.Create('Could not create ' + BackupDir);
+
+  if CreateGUID(BackupID) <> 0 then
+    raise EInOutError.Create('Could not allocate a configuration backup name.');
+  Destination := BackupDir + FormatDateTime('yyyymmdd"-"hhnnss"-"zzz',
+    LocalTimeToUniversal(Now)) + '_' + GUIDToString(BackupID) + '.ini';
+  TempName := Destination + '.tmp';
+  try
+    if not CopyFile(PChar(FileName), PChar(TempName), True) then
+      RaiseLastOSError;
+    if not MoveFileEx(PChar(TempName), PChar(Destination), ConfigMoveWriteThrough) then
+      RaiseLastOSError;
+  finally
+    SysUtils.DeleteFile(TempName);
+  end;
+
+  Files := TStringList.Create;
+  try
+    ListConfigBackups(BackupDir, Files);
+    while Files.Count > 10 do
+    begin
+      if not SysUtils.DeleteFile(BackupDir + Files[0]) then
+        Break;
+      Files.Delete(0);
+    end;
+  finally
+    Files.Free;
+  end;
+end;
+
+function RunAsAdmin(const Handle: Hwnd; const Path, Params: UnicodeString): Boolean;
+var
+  sei: TShellExecuteInfoW;
 begin
   FillChar(sei, SizeOf(sei), 0);
   sei.cbSize := SizeOf(sei);
   sei.Wnd := Handle;
   sei.fMask := SEE_MASK_FLAG_DDEWAIT;
   sei.lpVerb := 'runas';
-  sei.lpFile := PAnsiChar(Path);
-  sei.lpParameters := PAnsiChar(Params);
+  sei.lpFile := PWideChar(Path);
+  sei.lpParameters := PWideChar(Params);
   sei.nShow := SW_SHOWNORMAL;
-  Result := ShellExecuteExA(@sei);
+  Result := ShellExecuteExW(@sei);
 end;
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -433,18 +692,39 @@ end;
 
 procedure TLCDSmartieDisplayForm.hidelog(Sender: TObject; var CanClose: Boolean);
 begin
+  CaptureWindowBounds(ActionLogForm, config.ActionLogLeft, config.ActionLogTop,
+    config.ActionLogWidth, config.ActionLogHeight);
   ActionLogForm.Hide;
   CanClose := False;
 end;
 
 procedure TLCDSmartieDisplayForm.FormCreate(Sender: TObject);
 var
-  hConfig: longint;
-  i: integer;
-  allParameters: string;
   loop: byte;
+  LogToolbar, LogFooterControls, LogFilterBar, LogFilterControls, LogBody, LogDetailPanel: TPanel;
+  LogStatusImages: TImageList;
+  StatusIcon: Graphics.TBitmap;
+  LogHelp, LogFilterLabel: TLabel;
+  procedure AddStatusIcon(AColor: TColor);
+  begin
+    StatusIcon.Canvas.Brush.Color := clFuchsia;
+    StatusIcon.Canvas.FillRect(0, 0, StatusIcon.Width, StatusIcon.Height);
+    StatusIcon.Canvas.Brush.Color := AColor;
+    StatusIcon.Canvas.Pen.Color := AColor;
+    StatusIcon.Canvas.Ellipse(4, 7, 12, 15);
+    LogStatusImages.AddMasked(StatusIcon, clFuchsia);
+  end;
+  procedure AddLogColumn(const Title: String; AWidth: Integer);
+  begin
+    with ActionLogList.Columns.Add do
+    begin
+      Caption := Title;
+      Width := AWidth;
+    end;
+  end;
 begin
   StartTime := now;
+  ExceptionLogger1.AddExtraInfo('Development build', LimboDevEdition);
   // this to fix/work around a problem with lazarus and exceptions not being dealt with properly in DLLs
   SetExceptionMask([exInvalidOp, exDenormalized, exZeroDivide, exOverflow, exUnderflow, exPrecision]);
 
@@ -456,7 +736,8 @@ begin
   IdOpenSSLSetLibPath('.\openssl\');
 
   // construct virtual display
-  // create the form dynamically to allow for more lines in future
+  // Every LCD row shares the same cached dot renderer and palette.
+  FMainLCDRenderer := TLCDDotRenderer.Create(Self);
     for Loop := 1 to MaxLines do begin
 
       LineRightScrollImages[loop] := TImage.Create(nil);
@@ -475,6 +756,7 @@ begin
 
       LineLCDPanels[loop] := TLCDLineFrame.Create(nil);
       LineLCDPanels[loop].Parent := LCDSmartieDisplayForm;
+      LineLCDPanels[loop].Renderer := FMainLCDRenderer;
       LineLCDPanels[loop].Left := 32;
       LineLCDPanels[loop].Top := 16 * (loop - 1);
       LineLCDPanels[loop].Height := 16;
@@ -540,65 +822,205 @@ begin
   //AddPluginsToPath();  // I don't think we need to do this for this program
 
   ConfigFileName := 'config.ini';
-  ProcessCommandLineParams;  // can change config file name
+  if not ProcessCommandLineParams then
+  begin
+    ShowMessage('The -config option requires a file path. Quote paths containing spaces.');
+    Application.Terminate;
+    Exit;
+  end;
+  ConfigFileName := ExpandFileName(ConfigFileName);
 
   config := TConfig.Create(ConfigFileName);
-
-  if (config.load() = false) then
+  BackupEligible := config.load();
+  if not BackupEligible then
   begin
-    if FileExists(ConfigFileName) then
+    if not ConfigFileIsMissing(ConfigFileName) or
+      DirectoryExists(ConfigBackupDirectory(ConfigFileName)) then
     begin
-      showmessage('Fatal Error:  Failed to load configuration ('+ConfigFileName+')');
-      application.Terminate;
-    end
-    else
-      hConfig := FileCreate (ConfigFileName); // create empty config
-      If hConfig=-1 then begin
-        FileClose(hConfig);
-        showmessage('Default configuration ('+ConfigFileName+') could not be created');
-        application.Terminate;
+      BackupEligible := RecoverConfig(config);
+      if not BackupEligible then
+      begin
+        FreeAndNil(config);
+        Application.Terminate;
+        Exit;
       end;
-      FileClose(hConfig);
-      config.load(); // load default values for empty config
-      config.save(); // save default values
-      showmessage('Default configuration ('+ConfigFileName+') created')
+    end;
   end;
 
-  if not IsAdministrator and config.bStartAsAdmin then
-        RestartAsAdmin := true;
-
-  if RestartAsAdmin then
+  if not IsAdministrator and (RestartAsAdmin or
+    (BackupEligible and config.bStartAsAdmin)) then
   begin
-    for i := 1 to ParamCount do
-      allParameters := allParameters+' '+ParamStr(i);
+    if not RunAsAdmin(0, Application.ExeName, OriginalStartupArguments) then
+      ShowMessage('LCD Smartie could not restart as administrator.');
+    FreeAndNil(config);
+    Application.Terminate;
+    Exit;
+  end;
 
-    application.MainForm.Hide;
-    application.Terminate;
-    RunAsAdmin(0, application.ExeName, allParameters);
-    exit;
-   end;
+  if not BackupEligible then
+  begin
+    try
+      config.CreateDefaults;
+    except
+      on E: Exception do
+      begin
+        ShowMessage('Could not create ' + ConfigFileName + LineEnding + E.Message);
+        FreeAndNil(config);
+        Application.Terminate;
+        Exit;
+      end;
+    end;
+    if not ExplicitConfig then
+      ShowMessage('Default configuration created:' + LineEnding + ConfigFileName);
+  end;
 
+  try
+    if InitializeNetworkBindings(config) then
+      config.Save;
+  except
+    on E: Exception do
+      OutputDebugString(PChar('Network adapter mapping: ' + E.Message));
+  end;
 
   ActionLogForm := TForm.Create(nil);
   ActionLogForm.Name := 'ActionsLog';
-  ActionLogForm.Caption := 'Actions Log';
-  ActionLogForm.SetBounds(config.ActionLogLeft, config.ActionLogTop, config.ActionLogWidth, config.ActionLogHeight);
-  ActionLogMemo := TRichMemo.create(nil);
-  ActionLogMemo.Align := alNone;
-  ActionLogMemo.Anchors := [akTop, akRight, akLeft, akBottom];
-  ActionLogMemo.Width := ActionLogForm.Width;
-  ActionLogMemo.Height := ActionLogForm.Height - 50;
-  ActionLogClearButton := TButton.Create(nil);
-  ActionLogClearButton.Parent := ActionLogForm;
-  ActionLogClearButton.Width := 70;
-  ActionLogClearButton.Height := 30;
-  ActionLogClearButton.Top := ActionLogForm.Height - 40;
-  ActionLogClearButton.Left := ActionLogForm.Width - 80;
-  ActionLogClearButton.Anchors := [akRight, akBottom];
-  ActionLogClearButton.Caption := 'Clear Log';
+  ActionLogForm.Caption := 'Action log';
+  ActionLogForm.Width := 1080;
+  ActionLogForm.Height := 480;
+  ActionLogForm.Constraints.MinWidth := 740;
+  ActionLogForm.Constraints.MinHeight := 320;
+  LogFilterBar := TPanel.Create(ActionLogForm);
+  LogFilterBar.Parent := ActionLogForm;
+  LogFilterBar.Align := alTop;
+  LogFilterBar.Height := 46;
+  LogFilterBar.BevelOuter := bvNone;
+  LogFilterBar.BorderWidth := 8;
+  LogFilterLabel := TLabel.Create(ActionLogForm);
+  LogFilterLabel.Parent := LogFilterBar;
+  LogFilterLabel.Align := alLeft;
+  LogFilterLabel.Layout := tlCenter;
+  LogFilterLabel.Caption := 'Search';
+  LogFilterLabel.BorderSpacing.Right := 8;
+
+  LogFilterControls := TPanel.Create(LogFilterBar);
+  LogFilterControls.Parent := LogFilterBar;
+  LogFilterControls.Align := alRight;
+  LogFilterControls.Width := 226;
+  LogFilterControls.BevelOuter := bvNone;
+  ActionLogFilterClearButton := TButton.Create(ActionLogForm);
+  ActionLogFilterClearButton.Parent := LogFilterControls;
+  ActionLogFilterClearButton.Align := alRight;
+  ActionLogFilterClearButton.Width := 88;
+  ActionLogFilterClearButton.Caption := 'Clear filters';
+  ActionLogFilterClearButton.OnClick := ActionLogClearFilter;
+  ActionLogEventFilter := TComboBox.Create(ActionLogForm);
+  ActionLogEventFilter.Parent := LogFilterControls;
+  ActionLogEventFilter.Style := csDropDownList;
+  ActionLogEventFilter.Align := alClient;
+  ActionLogEventFilter.Width := 130;
+  ActionLogEventFilter.BorderSpacing.Right := 8;
+  ActionLogEventFilter.Items.AddStrings(['All events', 'Triggered', 'Released', 'Reset', 'Errors', 'Dispatched']);
+  ActionLogEventFilter.ItemIndex := 0;
+  ActionLogEventFilter.Hint := 'Limit the log to a particular event type.';
+  ActionLogEventFilter.ShowHint := True;
+  ActionLogEventFilter.OnChange := ActionLogFilterChanged;
+  ActionLogFilter := TEdit.Create(ActionLogForm);
+  ActionLogFilter.Name := 'ActionLogFilter';
+  ActionLogFilter.Text := '';
+  ActionLogFilter.Parent := LogFilterBar;
+  ActionLogFilter.Align := alClient;
+  ActionLogFilter.BorderSpacing.Right := 8;
+  ActionLogFilter.TextHint := 'Rule 1, command, value, or event text';
+  ActionLogFilter.Hint := 'Search retained entries. Rule numbers match exactly. Combine a rule number with event text.';
+  ActionLogFilter.ShowHint := True;
+  ActionLogFilter.OnChange := ActionLogFilterChanged;
+
+  LogToolbar := TPanel.Create(ActionLogForm);
+  LogToolbar.Parent := ActionLogForm;
+  LogToolbar.Align := alBottom;
+  LogToolbar.Height := 42;
+  LogToolbar.BevelOuter := bvNone;
+  LogToolbar.BorderWidth := 8;
+  LogFooterControls := TPanel.Create(LogToolbar);
+  LogFooterControls.Parent := LogToolbar;
+  LogFooterControls.Align := alRight;
+  LogFooterControls.Width := 216;
+  LogFooterControls.BevelOuter := bvNone;
+  ActionLogClearButton := TButton.Create(ActionLogForm);
+  ActionLogClearButton.Parent := LogFooterControls;
+  ActionLogClearButton.Align := alRight;
+  ActionLogClearButton.Width := 88;
+  ActionLogClearButton.Caption := 'Clear log';
+  ActionLogClearButton.Hint := 'Clear the entire retained history, including entries hidden by the filter.';
+  ActionLogClearButton.ShowHint := True;
   ActionLogClearButton.OnClick := ActionLogClear;
-  ActionLogMemo.Parent := ActionLogForm;
-  ActionLogMemo.ReadOnly := true;
+  ActionLogFollow := TCheckBox.Create(ActionLogForm);
+  ActionLogFollow.Parent := LogFooterControls;
+  ActionLogFollow.Align := alClient;
+  ActionLogFollow.BorderSpacing.Right := 12;
+  ActionLogFollow.Caption := 'Follow latest';
+  ActionLogFollow.Checked := True;
+  ActionLogFollow.Hint := 'Automatically scroll to new matching events.';
+  ActionLogFollow.ShowHint := True;
+  ActionLogFollow.OnChange := ActionLogFollowChanged;
+  ActionLogCountLabel := TLabel.Create(ActionLogForm);
+  ActionLogCountLabel.Parent := LogToolbar;
+  ActionLogCountLabel.Align := alLeft;
+  ActionLogCountLabel.Layout := tlCenter;
+  ActionLogCountLabel.Caption := 'Showing 0 / 0';
+
+  LogBody := TPanel.Create(ActionLogForm);
+  LogBody.Parent := ActionLogForm;
+  LogBody.Align := alClient;
+  LogBody.BevelOuter := bvNone;
+  LogBody.BorderWidth := 8;
+  LogDetailPanel := TPanel.Create(LogBody);
+  LogDetailPanel.Parent := LogBody;
+  LogDetailPanel.Align := alBottom;
+  LogDetailPanel.Height := 92;
+  LogDetailPanel.BevelOuter := bvNone;
+  LogDetailPanel.BorderSpacing.Top := 8;
+  LogHelp := TLabel.Create(LogDetailPanel);
+  LogHelp.Parent := LogDetailPanel;
+  LogHelp.Align := alTop;
+  LogHelp.Caption := 'Event details (select a row to inspect or copy)';
+  LogHelp.BorderSpacing.Bottom := 4;
+  ActionLogDetails := TMemo.Create(LogDetailPanel);
+  ActionLogDetails.Parent := LogDetailPanel;
+  ActionLogDetails.Align := alClient;
+  ActionLogDetails.ReadOnly := True;
+  ActionLogDetails.ScrollBars := ssAutoVertical;
+  ActionLogDetails.WordWrap := True;
+
+  ActionLogList := TListView.Create(LogBody);
+  ActionLogList.Parent := LogBody;
+  ActionLogList.Align := alClient;
+  ActionLogList.ViewStyle := vsReport;
+  ActionLogList.ReadOnly := True;
+  ActionLogList.RowSelect := True;
+  ActionLogList.HideSelection := False;
+  ActionLogList.SortType := stNone;
+  ActionLogList.OnSelectItem := ActionLogSelectItem;
+  ActionLogList.OnCustomDrawSubItem := ActionLogDrawSubItem;
+  LogStatusImages := TImageList.Create(ActionLogForm);
+  LogStatusImages.Width := 16;
+  LogStatusImages.Height := 22;
+  StatusIcon := Graphics.TBitmap.Create;
+  try
+    StatusIcon.SetSize(LogStatusImages.Width, LogStatusImages.Height);
+    AddStatusIcon(clGreen);
+    AddStatusIcon(clNavy);
+    AddStatusIcon(clGrayText);
+    AddStatusIcon(clRed);
+  finally
+    StatusIcon.Free;
+  end;
+  ActionLogList.SmallImages := LogStatusImages;
+  AddLogColumn('Date / time', 200);
+  AddLogColumn('Rule', 58);
+  AddLogColumn('Event', 128);
+  AddLogColumn('Condition / details', 370);
+  AddLogColumn('Command', 175);
   ActionLogForm.OnCloseQuery := hidelog;
 
   while (pos('\', config.sSkinPath) > 0) do
@@ -609,18 +1031,10 @@ begin
   else
     FormStyle := fsNormal;
 
-  if (Config.MainFormCaption = '') then
-    LCDSmartieDisplayForm.Caption := 'LCD Smartie ' + GetFmtFileVersion()
-  else
-    LCDSmartieDisplayForm.Caption := Config.MainFormCaption;
-
-  if config.AppendConfigName then
-    LCDSmartieDisplayForm.Caption := LCDSmartieDisplayForm.Caption + ' ' + ExtractFileNameWithoutExt(extractfilename(config.filename));
-
-  trayicon1.Hint:=LCDSmartieDisplayForm.Caption;
+  UpdateDisplayCaption;
   ShowTrueLCD := Config.EmulateLCD;
 
-  LoadSkin;
+  UpdateMainWindowLayout(True);
   LCDSmartieDisplayForm.color := $00BFBFBF;
   NumberOfScreensToShift := 1;
   LoadColors;
@@ -629,6 +1043,7 @@ begin
   SetupAutoStart();
 
   Data := TData.Create();
+  Data.StartDataThreads;
 
   LCDSmartieDisplayForm.WinampCtrl1.WinampLocation := config.winampLocation;
   file1 := config.distLog;
@@ -640,8 +1055,9 @@ begin
 
   ChangeScreen(1);
 
-  LCDSmartieDisplayForm.Top  := config.MainFormPosTop;
-  LCDSmartieDisplayForm.Left := config.MainFormPosLeft;
+  UpdateMainWindowLayout(True);
+  RestoreWindowBounds(ActionLogForm, Self, config.ActionLogLeft, config.ActionLogTop,
+    config.ActionLogWidth, config.ActionLogHeight);
 
   LCDSmartieDisplayForm.Visible:=true;
   if (config.bHideOnStartup) or not (ShowWindowFlag)  then
@@ -684,123 +1100,302 @@ end;
 
 procedure TLCDSmartieDisplayForm.ActionLogClear(Sender: TObject);
 begin
-  ActionLogMemo.Clear;
+  FActionLogHistory := Default(TActionLogHistory);
+  FActionLogStart := 0;
+  FActionLogCount := 0;
+  FActionLogVisible := 0;
+  ActionLogList.Items.Clear;
+  ActionLogDetails.Clear;
+  UpdateActionLogCount;
+end;
+
+procedure TLCDSmartieDisplayForm.ActionLogClearFilter(Sender: TObject);
+begin
+  ActionLogEventFilter.ItemIndex := 0;
+  ActionLogFilter.Text := '';
+  ActionLogFilterChanged(Sender);
+end;
+
+function TLCDSmartieDisplayForm.ActionLogMatches(const Entry: TActionLogEntry): Boolean;
+var Query, Haystack, Rest, RuleText: String; RuleNumber, Separator: Integer;
+begin
+  case ActionLogEventFilter.ItemIndex of
+    1: if Entry.EventText <> 'Triggered' then Exit(False);
+    2: if Entry.EventText <> 'Released' then Exit(False);
+    3: if Entry.EventText <> 'Reset' then Exit(False);
+    4: if Entry.TextColor <> clRed then Exit(False);
+    5: if Entry.EventText <> 'Command dispatched' then Exit(False);
+  end;
+  Query := LowerCase(Trim(ActionLogFilter.Text));
+  if Query = '' then Exit(True);
+  Haystack := LowerCase(Entry.Text);
+  if Pos('rule ', Query) = 1 then
+  begin
+    Rest := Trim(Copy(Query, 6, MaxInt));
+    Separator := Pos(' ', Rest);
+    if Separator = 0 then RuleText := Rest
+    else RuleText := Copy(Rest, 1, Separator - 1);
+    if TryStrToInt(RuleText, RuleNumber) and (RuleNumber > 0) then
+    begin
+      if Separator = 0 then Rest := '' else Rest := Trim(Copy(Rest, Separator + 1, MaxInt));
+      Exit((Pos(' | rule ' + IntToStr(RuleNumber) + ' | ', Haystack) > 0) and
+        ((Rest = '') or (Pos(Rest, Haystack) > 0)));
+    end;
+  end;
+  Result := Pos(Query, Haystack) > 0;
+end;
+
+procedure TLCDSmartieDisplayForm.AppendActionLogLine(const Entry: TActionLogEntry);
+var Item: TListItem;
+begin
+  Item := ActionLogList.Items.Add;
+  Item.Caption := Entry.TimeText;
+  Item.SubItems.Add(Entry.RuleText);
+  Item.SubItems.Add(Entry.EventText);
+  Item.SubItems.Add(Entry.DetailText);
+  Item.SubItems.Add(Entry.CommandText);
+  Item.Data := Pointer(PtrInt(Entry.TextColor));
+  case Entry.TextColor of
+    clGreen: Item.ImageIndex := 0;
+    clNavy: Item.ImageIndex := 1;
+    clGrayText: Item.ImageIndex := 2;
+    clRed: Item.ImageIndex := 3;
+  end;
+  Inc(FActionLogVisible);
+end;
+
+procedure TLCDSmartieDisplayForm.ActionLogSelectItem(Sender: TObject; Item: TListItem; Selected: Boolean);
+begin
+  if not Selected then
+  begin
+    if ActionLogList.Selected = nil then ActionLogDetails.Clear;
+    Exit;
+  end;
+  if Item.SubItems.Count < 4 then Exit;
+  ActionLogDetails.Text := Item.Caption + '  |  ' + Item.SubItems[0] + '  |  ' + Item.SubItems[1] + LineEnding +
+    Item.SubItems[2] + LineEnding + Item.SubItems[3];
+end;
+
+procedure TLCDSmartieDisplayForm.ActionLogDrawSubItem(Sender: TCustomListView; Item: TListItem;
+  SubItem: Integer; State: TCustomDrawState; var DefaultDraw: Boolean);
+begin
+  if cdsSelected in State then Exit;
+  Sender.Canvas.Font.Color := clWindowText;
+  Sender.Canvas.Font.Style := [];
+  if SubItem = 2 then
+  begin
+    Sender.Canvas.Font.Color := TColor(PtrInt(Item.Data));
+    Sender.Canvas.Font.Style := [fsBold];
+  end;
+end;
+
+procedure TLCDSmartieDisplayForm.ActionLogFollowChanged(Sender: TObject);
+begin
+  if Assigned(ActionLogList) and ActionLogForm.Visible and ActionLogFollow.Checked and
+    (ActionLogList.Items.Count > 0) then
+    ActionLogList.Items[ActionLogList.Items.Count - 1].MakeVisible(False);
+end;
+
+procedure TLCDSmartieDisplayForm.UpdateActionLogCount;
+begin
+  if Assigned(ActionLogCountLabel) then
+    ActionLogCountLabel.Caption := Format('Showing %d / %d', [FActionLogVisible, FActionLogCount]);
+end;
+
+procedure TLCDSmartieDisplayForm.ActionLogFilterChanged(Sender: TObject);
+var Offset, Index: Integer;
+begin
+  if not Assigned(ActionLogList) then Exit;
+  ActionLogList.Items.BeginUpdate;
+  try
+    ActionLogList.Items.Clear;
+    ActionLogDetails.Clear;
+    FActionLogVisible := 0;
+    for Offset := 0 to FActionLogCount - 1 do
+    begin
+      Index := (FActionLogStart + Offset) mod Length(FActionLogHistory);
+      if ActionLogMatches(FActionLogHistory[Index]) then
+        AppendActionLogLine(FActionLogHistory[Index]);
+    end;
+  finally
+    ActionLogList.Items.EndUpdate;
+  end;
+  UpdateActionLogCount;
+  ActionLogFollowChanged(Sender);
+end;
+
+procedure TLCDSmartieDisplayForm.AssignSkinPicture(Target: TImage; Source: TPicture; NativeScale: Integer);
+var Bitmap: Graphics.TBitmap;
+begin
+  if not Assigned(Source.Graphic) or Source.Graphic.Empty then
+    raise EInvalidGraphic.Create('Empty skin bitmap');
+  if (FMainScale = 2) and (NativeScale = 1) then
+  begin
+    Bitmap := Graphics.TBitmap.Create;
+    try
+      Bitmap.SetSize(Source.Width * 2, Source.Height * 2);
+      Windows.SetStretchBltMode(Bitmap.Canvas.Handle, COLORONCOLOR);
+      if not Windows.StretchBlt(Bitmap.Canvas.Handle, 0, 0, Bitmap.Width, Bitmap.Height,
+        Source.Bitmap.Canvas.Handle, 0, 0, Source.Width, Source.Height, SRCCOPY) then
+        raise EInvalidGraphic.Create('Could not scale skin bitmap');
+      Target.Picture.Assign(Bitmap);
+    finally
+      Bitmap.Free;
+    end;
+  end
+  else Target.Picture.Assign(Source);
+  Target.Stretch := True;
+  Target.Proportional := False;
+end;
+
+function TLCDSmartieDisplayForm.SkinBitmapExists(const BaseName: String): Boolean;
+var Path: String;
+begin
+  Path := ExtractFilePath(Application.ExeName) + sSkinDir + config.sSkinPath + '\' + BaseName;
+  Result := ((FMainScale = 2) and FileExists(Path + '@2x.bmp')) or FileExists(Path + '.bmp');
+end;
+
+function TLCDSmartieDisplayForm.TryLoadSkinBitmap(Target: TImage; const BaseName: String): Boolean;
+var Path: String; Picture: TPicture;
+  function TryFile(const FileName: String; NativeScale: Integer): Boolean;
+  begin
+    Result := False;
+    if not FileExists(FileName) then Exit;
+    try
+      Picture.LoadFromFile(FileName);
+      AssignSkinPicture(Target, Picture, NativeScale);
+      Result := True;
+    except
+      on E: Exception do OutputDebugString(PChar('Skin bitmap: ' + FileName + ': ' + E.Message));
+    end;
+  end;
+begin
+  Path := ExtractFilePath(Application.ExeName) + sSkinDir + config.sSkinPath + '\' + BaseName;
+  Picture := TPicture.Create;
+  try
+    if (FMainScale = 2) and TryFile(Path + '@2x.bmp', 2) then Exit(True);
+    Result := TryFile(Path + '.bmp', 1);
+  finally
+    Picture.Free;
+  end;
+end;
+
+function TLCDSmartieDisplayForm.LoadSkinAsset(Target: TImage; const BaseName: String; UseSkin: Boolean): Boolean;
+var Picture: TPicture;
+begin
+  if UseSkin and TryLoadSkinBitmap(Target, BaseName) then Exit(True);
+  Result := False;
+  Picture := TPicture.Create;
+  try
+    try
+      Picture.LoadFromResourceName(HInstance, BaseName);
+      AssignSkinPicture(Target, Picture, 1);
+    except
+      // Even if a resource is damaged, retain the clickable control and show a placeholder.
+      Target.Picture.Bitmap.SetSize(Max(1, Target.Width), Max(1, Target.Height));
+      Target.Picture.Bitmap.Canvas.Brush.Color := clBtnFace;
+      Target.Picture.Bitmap.Canvas.FillRect(Types.Rect(0, 0, Target.Width, Target.Height));
+      Target.Picture.Bitmap.Canvas.TextOut(2, 2, '?');
+      Target.Stretch := True;
+    end;
+  finally
+    Picture.Free;
+  end;
+end;
+
+procedure TLCDSmartieDisplayForm.LoadScrollArrow(Target: TImage; const BaseName: String;
+  Row: Integer; UseSkin: Boolean);
+const LegacySkinRows = 8;
+var PatternRows, PatternRow: Integer;
+  function TrySkinArrow(Number: Integer): Boolean;
+  begin
+    Result := TryLoadSkinBitmap(Target, BaseName + IntToStr(Number));
+  end;
+begin
+  if UseSkin then
+  begin
+    if TrySkinArrow(Row) then Exit;
+    PatternRows := 0;
+    while (PatternRows < LegacySkinRows) and SkinBitmapExists(BaseName + IntToStr(PatternRows + 1)) do
+      Inc(PatternRows);
+    if (PatternRows > 0) and TrySkinArrow((Row - 1) mod PatternRows + 1) then Exit;
+  end;
+  PatternRow := (Row - 1) mod LegacySkinRows + 1;
+  LoadSkinAsset(Target, BaseName + IntToStr(PatternRow), False);
 end;
 
 procedure TLCDSmartieDisplayForm.LoadSkin;
-var
-  sSkinPath: String;
-  IconPath: string;
-  loop: byte;
+var SkinPath, IconPath: String; Row: Integer; AllAssets: Boolean;
 begin
+  SkinPath := ExtractFilePath(Application.ExeName) + sSkinDir + config.sSkinPath + '\';
+  AllAssets := LoadSkinAsset(LogoImage, 'logo');
+  for Row := 1 to MaxLines do
+  begin
+    LoadScrollArrow(LineRightScrollImages[Row], 'small_arrow_left_up', Row, True);
+    LoadScrollArrow(LineLeftScrollImages[Row], 'small_arrow_right_up', Row, True);
+  end;
+  AllAssets := LoadSkinAsset(NextScreenImage, 'big_arrow_right_up') and AllAssets;
+  AllAssets := LoadSkinAsset(PreviousImage, 'big_arrow_left_up') and AllAssets;
+  AllAssets := LoadSkinAsset(BarLeftImage, 'bar_left') and AllAssets;
+  AllAssets := LoadSkinAsset(BarRightImage, 'bar_right') and AllAssets;
+  AllAssets := LoadSkinAsset(BarMiddleImage, 'bar_middle') and AllAssets;
+  AllAssets := LoadSkinAsset(SetupImage, 'setup_up') and AllAssets;
+  AllAssets := LoadSkinAsset(HideImage, 'hide_up') and AllAssets;
+  if config.sTrayIcon = 'default for this skin' then IconPath := SkinPath + 'smartie.ico'
+  else IconPath := ExtractFilePath(Application.ExeName) + sSkinDir + config.sTrayIcon;
   try
-    sSkinPath := extractfilepath(application.exename) + sSkinDir + config.sSkinPath + '\';
-    LogoImage.picture.LoadFromFile(sSkinPath + 'logo.bmp');
-
-    for loop := 1 to MaxLines do
-    begin
-      LineRightScrollImages[loop].picture.LoadFromFile(sSkinPath + 'small_arrow_left_up'+inttostr(loop)+'.bmp');
-      LineLeftScrollImages[loop].picture.LoadFromFile(sSkinPath + 'small_arrow_right_up'+inttostr(loop)+'.bmp');
-    end;
-
-    NextScreenImage.picture.LoadFromFile(sSkinPath + 'big_arrow_right_up.bmp');
-    PreviousImage.picture.LoadFromFile(sSkinPath + 'big_arrow_left_up.bmp');
-    BarLeftImage.picture.LoadFromFile(sSkinPath + 'bar_left.bmp');
-    BarRightImage.picture.LoadFromFile(sSkinPath + 'bar_right.bmp');
-    BarMiddleImage.picture.LoadFromFile(sSkinPath + 'bar_middle.bmp');
-    SetupImage.picture.LoadFromFile(sSkinPath + 'setup_up.bmp');
-    HideImage.picture.LoadFromFile(sSkinPath + 'hide_up.bmp');
-
-    if config.sTrayIcon = 'default for this skin' then
-      IconPath := sSkinpath + '\smartie.ico'
-    else
-      IconPath := extractfilepath(application.exename) + sSkinDir + config.sTrayIcon;
-
     TrayIcon1.Icon.LoadFromFile(IconPath);
-    application.Icon.LoadFromFile(IconPath);
-    config.SkinError := false;
+    Application.Icon.LoadFromFile(IconPath);
   except
     on E: Exception do
     begin
-      if not config.SkinError then
-      showmessage('Unable to load skin from ' + sSkinPath +
-      #13#10 + 'Error was: ' +E.Message +
-      #13#10 + 'Will use embedded skin instead');
-
-      config.SkinError := true;
-
-      LogoImage.picture.LoadFromResourceName(HInstance, 'logo');
-      for loop := 1 to MaxLines do
-      begin
-        LineRightScrollImages[loop].picture.LoadFromResourceName(HInstance, 'small_arrow_left_up'+inttostr(loop));
-        LineLeftScrollImages[loop].picture.LoadFromResourceName(HInstance, 'small_arrow_right_up'+inttostr(loop));
-      end;
-
-      NextScreenImage.picture.LoadFromResourceName(HInstance, 'big_arrow_right_up');
-      PreviousImage.picture.LoadFromResourceName(HInstance, 'big_arrow_left_up');
-      BarLeftImage.picture.LoadFromResourceName(HInstance, 'bar_left');
-      BarRightImage.picture.LoadFromResourceName(HInstance, 'bar_right');
-      BarMiddleImage.picture.LoadFromResourceName(HInstance, 'bar_middle');
-      SetupImage.picture.LoadFromResourceName(HInstance, 'setup_up');
-      HideImage.picture.LoadFromResourceName(HInstance, 'hide_up');
-
-      TrayIcon1.Icon := application.Icon;
-      ///application.Icon.LoadFromResourceName(HInstance, 'smartie');
+      TrayIcon1.Icon.Assign(Application.Icon);
+      OutputDebugString(PChar('Skin icon fallback: ' + E.Message));
     end;
   end;
+  if not AllAssets and not config.SkinError then
+    ShowMessage('Some images in skin ' + config.sSkinPath + ' are unavailable. Embedded images are being used for those controls.');
+  config.SkinError := not AllAssets;
 end;
 
 procedure TLCDSmartieDisplayForm.LoadColors;
-var
-  Line : string;
-  initfile: textfile;
+var Palette: TStringList; Values: array[0..5] of Integer; I: Integer; FileName: String;
 begin
-//register
+  Values[0] := $7F0000;
+  Values[1] := $FFFFFF;
+  Values[2] := $000000;
+  Values[3] := $FFFFFF;
+  Values[4] := $000000;
+  Values[5] := $CECECE;
+  FileName := ExtractFilePath(Application.ExeName) + sSkinDir + config.sSkinPath + '\colors.cfg';
+  Palette := TStringList.Create;
   try
-    assignfile(initfile, extractfilepath(application.exename) + sSkinDir + config.sSkinPath + '\colors.cfg');
-    reset(initfile);
-    readln(initfile, line);
-    ScreenNumberPanel.Color := StrToInt('$00' + copy(line, 1, 6));
-    readln(initfile, line);
-    ScreenNumberPanel.font.Color := StrToInt('$00' + copy(line, 1, 6));
-    readln(initfile, line);
-    forgroundcoloron := StrToInt('$00' + copy(line, 1, 6));
-    readln(initfile, line);
-    backgroundcoloron := StrToInt('$00' + copy(line, 1, 6));
-    readln(initfile, line);
-    forgroundcoloroff := StrToInt('$00' + copy(line, 1, 6));
-    readln(initfile, line);
-    backgroundcoloroff := StrToInt('$00' + copy(line, 1, 6));
-    closefile(initfile);
-    // toggle backlight to force color reload
-    SetOnscreenBacklight;
-    SetOnscreenBacklight;
-  except
-    on E: Exception do
-    begin
-      if not config.SkinError then
-      showmessage('Unable to load skin colors from ' + extractfilepath(application.exename) +
-        config.sSkinPath + '\colors.cfg' +
-        #13#10 + 'Error was: ' + E.Message +
-        #13#10 + 'Will use embedded skin colors instead');
-
-      ScreenNumberPanel.Color := $7F0000;
-      ScreenNumberPanel.font.Color := $FFFFFF;
-      forgroundcoloron := $000000;
-      backgroundcoloron := $FFFFFF;
-      forgroundcoloroff := $000000;
-      backgroundcoloroff := $CECECE;
-      SetOnscreenBacklight;
-      SetOnscreenBacklight;
+    try
+      Palette.LoadFromFile(FileName);
+      if Palette.Count < 6 then raise EConvertError.Create('Incomplete palette');
+      for I := 0 to 5 do StrToInt('$00' + Copy(Palette[I], 1, 6));
+      for I := 0 to 5 do Values[I] := StrToInt('$00' + Copy(Palette[I], 1, 6));
+    except
+      on E: Exception do OutputDebugString(PChar('Skin color fallback: ' + FileName + ': ' + E.Message));
     end;
+  finally
+    Palette.Free;
   end;
+  ScreenNumberPanel.Color := Values[0];
+  ScreenNumberPanel.Font.Color := Values[1];
+  forgroundcoloron := Values[2];
+  backgroundcoloron := Values[3];
+  forgroundcoloroff := Values[4];
+  backgroundcoloroff := Values[5];
+  SetOnscreenBacklight;
 end;
 
-procedure TLCDSmartieDisplayForm.ProcessCommandLineParams;
+function TLCDSmartieDisplayForm.ProcessCommandLineParams: Boolean;
 var
   I: integer;
   parameter: String;
 begin
+  Result := False;
   ShowWindowFlag := True;
   i := 1;
   while (i <= ParamCount) do
@@ -816,7 +1411,11 @@ begin
     if (parameter = '-config') then
     begin
       Inc(i);
-      ConfigFileName := ParamStr(i);  // will give '' if out of range
+      ConfigFileName := ParamStr(i);
+      if (Trim(ConfigFileName) = '') or
+        (IndexText(ConfigFileName, ['-hide', '-totalhide', '-admin', '-config']) >= 0) then
+        Exit;
+      ExplicitConfig := True;
     end;
 
     if not IsAdministrator then
@@ -825,99 +1424,86 @@ begin
 
     Inc(i);
   end;
+  Result := True;
+end;
+
+procedure TLCDSmartieDisplayForm.BeginDisplayShutdown;
+begin
+  if bTerminating then Exit;
+  bTerminating := True;
+  timerRefresh.Enabled := False;
+  ActionsTimer.Enabled := False;
+  LeftManualScrollTimer.Enabled := False;
+  RightManualScrollTimer.Enabled := False;
+  NextScreenTimer.Enabled := False;
+  ScrollFlashTimer.Enabled := False;
+  TransitionTimer.Enabled := False;
+  // Render the last frame while data providers and display connections still exist.
+  FiniLCD(True);
 end;
 
 procedure TLCDSmartieDisplayForm.FormClose(Sender: TObject; var Action: TCloseAction);
-var
-  FormatSettings : TFormatSettings;
-  TimeDateString: string;
-  BackupNameList: TStringList;
-  SR: TSearchRec;
-  aTime: LongInt;
-  configName: string;
 begin
-
-  if assigned(IdTCPServer1) then
+  if FClosing then
   begin
-    if assigned(CContext) then
-    begin
-      CContext.Connection.Disconnect(true);
-    end;
-    IdTCPServer1.Active := False;
-    IdTCPServer1.Free;
+    Action := caNone;
+    Exit;
   end;
 
-  config.ActionLogLeft := ActionLogForm.Left;
-  config.ActionLogTop := ActionLogForm.Top;
-  config.ActionLogWidth := ActionLogForm.Width;
-  config.ActionLogHeight := ActionLogForm.Height;
-
-  config.MainFormPosTop := LCDSmartieDisplayForm.Top;
-  config.MainFormPosLeft := LCDSmartieDisplayForm.Left;
-  config.save;
-  configName := config.filename;
-  GetLocaleFormatSettings(LOCALE_SYSTEM_DEFAULT, FormatSettings);
-  SetCurrentDir(extractfilepath(application.exename));
-  TimeDateString := DateTimeToStr(now, FormatSettings);
-  if not DirectoryExists('backup') then
-    if not CreateDir('backup') then
-    ShowMessage('Could not create backup directory');
-
-  TimeDateString := StringReplace(TimeDateString, '/', '-', [rfReplaceAll]);
-  TimeDateString := StringReplace(TimeDateString, ':', '-', [rfReplaceAll]);
-  TimeDateString := StringReplace(TimeDateString, ' ', '_', [rfReplaceAll]);
-
-  if not CopyFile(pchar(configName), pchar('backup\'+ExtractFileNameWithoutExt(extractfilename(configName))+'_'+TimeDateString+'.ini'), false) then
-    ShowMessage('Could not create config backup');
-
-  BackupNameList := TStringList.Create;
-
-  aTime := DateTimeToFileDate(Now);
+  FClosing := True;
   try
-    if FindFirst('backup\'+ExtractFileNameWithoutExt(extractfilename(configName))+'_*', faAnyFile and not faDirectory, SR) = 0 then
-    repeat
-      if sr.Time < aTime then
-      begin
-        aTime := sr.Time;
-        BackupNameList.Insert(0, sr.Name);
-      end
-      else
-        BackupNameList.Add(sr.Name);
-    until FindNext(SR) <> 0;
-    SysUtils.FindClose(SR);
-
-    While BackupNameList.Count > 10 do // make this a config option?
+    // Setup can still be modal when Windows initiates shutdown. Keep its configuration
+    // and data alive until ShowModal returns and Setup has captured its window bounds.
+    if Assigned(SetupForm) then
     begin
-      DeleteFile(pchar('backup\'+BackupNameList[0]));
-      BackupNameList.Delete(0);
+      Action := caNone;
+      SetupForm.ModalResult := mrCancel;
+      BeginDisplayShutdown;
+      Exit;
+    end;
+
+    BeginDisplayShutdown;
+    if Assigned(IdTCPServer1) then
+    begin
+      try
+        IdTCPServer1.Active := False;
+      finally
+        FreeAndNil(IdTCPServer1);
+        CContext := nil;
+      end;
+    end;
+
+    if Assigned(config) and Assigned(ActionLogForm) and not DisplayError then
+    begin
+      CaptureWindowBounds(ActionLogForm, config.ActionLogLeft, config.ActionLogTop,
+        config.ActionLogWidth, config.ActionLogHeight);
+      CaptureWindowPosition(Self, config.MainFormPosLeft, config.MainFormPosTop);
+      try
+        config.save;
+        if BackupEligible then
+          BackUpConfig(config.filename);
+      except
+        on E: Exception do
+          ShowMessage('Could not save or back up ' + config.filename + LineEnding + E.Message);
+      end;
+    end;
+
+    while Assigned(Data) do
+    begin
+      if Data.CanExit() then
+      begin
+        Data.free;
+        Data := nil;
+      end;
+    end;
+
+    while Assigned(config) do
+    begin
+      config.free;
+      config := nil;
     end;
   finally
-    BackupNameList.Free;
-  end;
-
-  bTerminating := true;
-  while timerRefresh.enabled = true do timerRefresh.enabled := false;
-  while ActionsTimer.enabled = true do ActionsTimer.enabled := false;
-  while LeftManualScrollTimer.enabled = true do LeftManualScrollTimer.enabled := false;
-  while RightManualScrollTimer.enabled = true do RightManualScrollTimer.enabled := false;
-  while NextScreenTimer.enabled = true do NextScreenTimer.enabled := false;
-  while ScrollFlashTimer.enabled = true do ScrollFlashTimer.enabled := false;
-  while TransitionTimer.enabled = true do TransitionTimer.enabled := false;
-  FiniLCD(true);
-
-  while Assigned(Data) do
-  begin
-    if Data.CanExit() then
-    begin
-      Data.free;
-      Data := nil;
-    end;
-  end;
-
-  while Assigned(config) do
-  begin
-    config.free;
-    config := nil;
+    FClosing := False;
   end;
 end;
 
@@ -939,8 +1525,7 @@ begin
     end;
 
     // restore window position from config
-    LCDSmartieDisplayForm.Top  := config.MainFormPosTop;
-    LCDSmartieDisplayForm.Left := config.MainFormPosLeft;
+    UpdateMainWindowLayout(True);
     timerRefresh.Interval := 1; // make it short in case minimized has been selected.
     //TrayIcon1.ShowIcon:=true;
   end;
@@ -953,22 +1538,35 @@ end;
 
 procedure TLCDSmartieDisplayForm.SavePositionClick(Sender: TObject);
 begin
-  config.ActionLogLeft := ActionLogForm.Left;
-  config.ActionLogTop := ActionLogForm.Top;
-  config.ActionLogWidth := ActionLogForm.Width;
-  config.ActionLogHeight := ActionLogForm.Height;
-
-  config.MainFormPosTop := LCDSmartieDisplayForm.Top;
-  config.MainFormPosLeft := LCDSmartieDisplayForm.Left;
+  CaptureWindowBounds(ActionLogForm, config.ActionLogLeft, config.ActionLogTop,
+    config.ActionLogWidth, config.ActionLogHeight);
+  CaptureWindowPosition(Self, config.MainFormPosLeft, config.MainFormPosTop);
   config.save;
+end;
+
+procedure TLCDSmartieDisplayForm.EnableActionLogDuringSetup;
+begin
+  // Setup is modal, but the action monitor is an intentionally interactive companion window.
+  if Assigned(SetupForm) and Assigned(ActionLogForm) and ActionLogForm.HandleAllocated then
+    Windows.EnableWindow(ActionLogForm.Handle, True);
 end;
 
 procedure TLCDSmartieDisplayForm.ShowActionLogMenuItemClick(Sender: TObject);
 begin
   if ActionLogForm.Visible then
-    ActionLogForm.Hide
+  begin
+    CaptureWindowBounds(ActionLogForm, config.ActionLogLeft, config.ActionLogTop,
+      config.ActionLogWidth, config.ActionLogHeight);
+    ActionLogForm.Hide;
+  end
   else
+  begin
+    RestoreWindowBounds(ActionLogForm, Self, config.ActionLogLeft, config.ActionLogTop,
+      config.ActionLogWidth, config.ActionLogHeight);
     ActionLogForm.Show;
+    EnableActionLogDuringSetup;
+    ActionLogFollowChanged(nil);
+  end;
 end;
 
 
@@ -1015,71 +1613,138 @@ begin
 end;
 
 procedure TLCDSmartieDisplayForm.ResizeHeight;
-var
-  iDelta: Integer;
-  loop: byte;
+var Row, LCDHeight: Integer;
 begin
-  for loop := 1 to MaxLines do
+  LCDHeight := config.height * 16;
+  for Row := 1 to MaxLines do
   begin
-    ScreenLCD[loop].visible := config.height > loop - 1;
-    LineRightScrollImages[loop].visible := config.height > loop - 1;
-    LineLeftScrollImages[loop].visible := config.height > loop - 1;
+    LineLCDPanels[Row].Top := (Row - 1) * 16 * FMainScale;
+    LineLCDPanels[Row].Height := 16 * FMainScale;
+    xLinePanels[Row].Top := LineLCDPanels[Row].Top;
+    xLinePanels[Row].Height := LineLCDPanels[Row].Height;
+    LineRightScrollImages[Row].Top := LineLCDPanels[Row].Top;
+    LineLeftScrollImages[Row].Top := LineLCDPanels[Row].Top;
+    ScreenLCD[Row].Visible := Row <= config.height;
+    LineRightScrollImages[Row].Visible := Row <= config.height;
+    LineLeftScrollImages[Row].Visible := Row <= config.height;
   end;
-
-  iDelta := 16 * (4-config.height);
-
-  SetupImage.Top := 69 - iDelta;
-  BarLeftImage.Top := 64 - iDelta;
-  BarMiddleImage.Top := 64 - iDelta;
-  ScreenNumberPanel.Top := 72 - iDelta;
-  BarRightImage.Top := 64 - iDelta;
-  HideImage.Top := 69 - iDelta;
-  LogoImage.Top := 64 - iDelta;
-  ClientHeight := 90 - iDelta;
-
-  NextScreenImage.Height := 64 - iDelta;
-  PreviousImage.Height := 64 - iDelta;
-  NextScreenImage.Stretch := (config.height <> 4);
-  PreviousImage.Stretch := (config.height <> 4);
+  SetupImage.Top := (LCDHeight + 5) * FMainScale;
+  BarLeftImage.Top := LCDHeight * FMainScale;
+  BarMiddleImage.Top := BarLeftImage.Top;
+  BarRightImage.Top := BarLeftImage.Top;
+  LogoImage.Top := BarLeftImage.Top;
+  ScreenNumberPanel.Top := (LCDHeight + 8) * FMainScale;
+  HideImage.Top := SetupImage.Top;
+  ClientHeight := (LCDHeight + 27) * FMainScale;
+  NextScreenImage.Height := LCDHeight * FMainScale;
+  PreviousImage.Height := NextScreenImage.Height;
+  NextScreenImage.Stretch := True;
+  PreviousImage.Stretch := True;
 end;
 
 procedure TLCDSmartieDisplayForm.ResizeWidth;
-var
-  h: Integer;
-  iDelta: Integer;
-  iTempWidth: Integer;
+var Row, Columns, LogicalWidth, Scale: Integer;
 begin
-  iTempWidth := config.width;
-  if (iTempWidth < 20) then iTempWidth := 20;
-
-  iDelta := 318 - ((318 * iTempWidth) div 40);
-
-  Width := 382 - iDelta;
-  LogoImage.left := 356 - iDelta;
-  NextScreenImage.left := 368 - iDelta;
-  BarRightImage.left := 266 - iDelta;
-  HideImage.left := 323 - iDelta;
-  for h := 1 to MaxLines do
+  Scale := FMainScale;
+  Columns := Max(20, config.width);
+  // Logical 1x coordinates; the right edge is the end of the last arrow.
+  LogicalWidth := 64 + 8 * Columns;
+  ClientWidth := LogicalWidth * Scale;
+  PreviousImage.SetBounds(0, 0, 16 * Scale, PreviousImage.Height);
+  NextScreenImage.SetBounds((LogicalWidth - 16) * Scale, 0, 16 * Scale, NextScreenImage.Height);
+  BarLeftImage.SetBounds(0, BarLeftImage.Top, 93 * Scale, 27 * Scale);
+  BarMiddleImage.SetBounds(88 * Scale, BarMiddleImage.Top, (LogicalWidth - 164) * Scale, 27 * Scale);
+  BarRightImage.SetBounds((LogicalWidth - 118) * Scale, BarRightImage.Top, 90 * Scale, 27 * Scale);
+  LogoImage.SetBounds((LogicalWidth - 28) * Scale, LogoImage.Top, 28 * Scale, 27 * Scale);
+  SetupImage.SetBounds(10 * Scale, SetupImage.Top, 34 * Scale, 16 * Scale);
+  HideImage.SetBounds((LogicalWidth - 61) * Scale, HideImage.Top, 34 * Scale, 16 * Scale);
+  for Row := 1 to MaxLines do
   begin
-    LineLeftScrollImages[h].Left := 352 - iDelta;
-    ScreenLCD[h].LineWidth := iTempWidth;
+    LineRightScrollImages[Row].SetBounds(16 * Scale, LineRightScrollImages[Row].Top, 16 * Scale, 16 * Scale);
+    LineLeftScrollImages[Row].SetBounds((LogicalWidth - 32) * Scale, LineLeftScrollImages[Row].Top, 16 * Scale, 16 * Scale);
+    LineLCDPanels[Row].DisplayScale := Scale;
+    LineLCDPanels[Row].LineWidth := config.width;
+    LineLCDPanels[Row].Width := 8 * Columns * Scale;
+    LineLCDPanels[Row].Left := 32 * Scale;
+    xLinePanels[Row].Left := 32 * Scale;
+    xLinePanels[Row].Width := 8 * Columns * Scale;
+    xLinePanels[Row].Font.Height := -14 * Scale;
   end;
-  BarMiddleImage.width := 220 - iDelta;
-  BarMiddleImage.Stretch := true;
-  if (config.width >= 40) then
+  ScreenNumberPanel.Height := 17 * Scale;
+  ScreenNumberPanel.Font.Height := -11 * Scale;
+  if config.width >= 40 then
   begin
-    ScreenNumberPanel.left := (Width - 130)  div 2;//115;
-    ScreenNumberPanel.width := 130;
-    ScreenNumberPanel.Caption := 'Theme: ' + IntToStr(activetheme + 1) + ' Screen: ' +
-      IntToStr(activeScreen)
+    ScreenNumberPanel.Left := ((LogicalWidth - 130) div 2) * Scale;
+    ScreenNumberPanel.Width := 130 * Scale;
+    ScreenNumberPanel.Caption := 'Theme: ' + IntToStr(activetheme + 1) + ' Screen: ' + IntToStr(activeScreen);
   end
   else
   begin
-    ScreenNumberPanel.left := (87 * iTempWidth) div 20;
-    ScreenNumberPanel.width := 33;
+    ScreenNumberPanel.Left := ((87 * Columns) div 20) * Scale;
+    ScreenNumberPanel.Width := 33 * Scale;
     ScreenNumberPanel.Caption := IntToStr(activetheme + 1) + ' | ' + IntToStr(activeScreen);
   end;
-  CurrentScreen := activeScreen;
+end;
+
+procedure TLCDSmartieDisplayForm.UpdateMainWindowLayout(UseSavedPosition: Boolean);
+var Target: TMonitor; WorkArea, Outer, Client: TRect; X, Y, BorderWidth, BorderHeight,
+    LogicalWidth, LogicalHeight, NewScale: Integer; ScaleChanged, LayoutChanged: Boolean;
+begin
+  if not Assigned(config) or not Assigned(ScreenLCD[1]) then Exit;
+  if (WindowState = wsMinimized) and not UseSavedPosition then Exit;
+  X := Left;
+  Y := Top;
+  if UseSavedPosition then
+  begin
+    X := config.MainFormPosLeft;
+    Y := config.MainFormPosTop;
+    Target := Forms.Screen.MonitorFromPoint(Types.Point(X, Y), mdNull);
+    if not Assigned(Target) then Target := Forms.Screen.PrimaryMonitor;
+    WindowState := wsNormal;
+  end
+  else Target := Monitor;
+  if not Assigned(Target) then Target := Forms.Screen.PrimaryMonitor;
+  if not Assigned(Target) then Exit;
+  WorkArea := Target.WorkareaRect;
+  BorderWidth := 0;
+  BorderHeight := 0;
+  if Windows.GetWindowRect(Handle, Outer) and Windows.GetClientRect(Handle, Client) then
+  begin
+    BorderWidth := Max(0, Outer.Right - Outer.Left - Client.Right + Client.Left);
+    BorderHeight := Max(0, Outer.Bottom - Outer.Top - Client.Bottom + Client.Top);
+  end;
+  LogicalWidth := 64 + 8 * Max(20, config.width);
+  LogicalHeight := 16 * config.height + 27;
+  NewScale := 1;
+  if config.DoubleMainWindowSize and
+    (LogicalWidth * 2 + BorderWidth <= WorkArea.Right - WorkArea.Left) and
+    (LogicalHeight * 2 + BorderHeight <= WorkArea.Bottom - WorkArea.Top) then NewScale := 2;
+  ScaleChanged := FMainScale <> NewScale;
+  LayoutChanged := ScaleChanged or (iSavedWidth <> config.width) or
+    (iSavedHeight <> config.height) or (bSavedEmulateLCD <> config.EmulateLCD);
+  if LayoutChanged then
+  begin
+    FMainScale := NewScale;
+    iSavedWidth := config.width;
+    iSavedHeight := config.height;
+    bSavedEmulateLCD := config.EmulateLCD;
+    AssignOnscreenDisplay(config.EmulateLCD);
+    DisableAlign;
+    try
+      ResizeWidth;
+      ResizeHeight;
+    finally
+      EnableAlign;
+    end;
+    if ScaleChanged then LoadSkin;
+  end;
+  if LayoutChanged or UseSavedPosition then
+  begin
+    X := EnsureRange(X, WorkArea.Left, Max(WorkArea.Left, WorkArea.Right - ClientWidth - BorderWidth));
+    Y := EnsureRange(Y, WorkArea.Top, Max(WorkArea.Top, WorkArea.Bottom - ClientHeight - BorderHeight));
+    Left := X;
+    Top := Y;
+  end;
 end;
 
 procedure TLCDSmartieDisplayForm.PopupMenu1Popup(Sender: TObject);
@@ -1117,91 +1782,179 @@ begin
   end;
 end;
 
-procedure TLCDSmartieDisplayForm.ActionsTimerTimer(Sender: TObject);
-//ACTIONS!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+procedure TLCDSmartieDisplayForm.ReconcileActionOrder(const PreviousRules: TActionRuleArray);
 var
-  counter: Integer;
-  cKey: Char;
-  iLeftValue, iRightValue: Integer;
-  sLeftValue, sRightValue, sAction: String;
-  bNum: Boolean;
-  doAction: Array[1..MaxActions] of Boolean;
+  OldSignature, OldDiagnostic, NewSignature: array[1..MaxActions] of String;
+  OldDid, Used: array[1..MaxActions] of Boolean;
+  OldFired: array[1..MaxActions] of TDateTime;
+  Match: array[1..MaxActions] of Integer;
+  I, J: Integer;
 begin
-  ActionsTimer.Interval := config.ActionsTimer;
-
-  if (Lcd <> nil) and (Lcd.readKey(cKey)) then
+  for I := 1 to MaxActions do
   begin
-    UpdateSetupForm(cKey);
-    data.cLastKeyPressed := cKey;
+    OldSignature[I] := FActionSignatures[I];
+    OldDiagnostic[I] := FActionDiagnostics[I];
+    OldDid[I] := didAction[I];
+    OldFired[I] := FActionLastFired[I];
   end;
-
-  if assigned(SetupForm) then exit;
-
-  //
-  // Work out the state of each action condition.
-  //
-  for counter := 1 to config.totalactions do
+  FillChar(Used, SizeOf(Used), 0);
+  FillChar(Match, SizeOf(Match), 0);
+  // Prefer unchanged positions, then match moved rules one-to-one (including duplicates).
+  for I := 1 to config.totalactions do
   begin
-    doAction[counter] := false;
-
-    if lowercase(config.actionsArray[counter, 5]) = 'false' then
-      continue; // skip as this action is disabled
-
-    sLeftValue := Data.change(config.actionsArray[counter, 1]);
-    sRightValue := config.actionsArray[counter, 3];
-    bNum := false;
-
-    if Trystrtoint(sLeftValue,iLeftValue) and Trystrtoint(sRightValue,iRightValue) then begin
-      bNum := true;
-      case StrToInt(config.actionsArray[counter, 2]) of
-        0: if (iLeftValue > iRightValue) then doAction[counter] := true;
-        1: if (iLeftValue < iRightValue) then doAction[counter] := true;
-        2: if (iLeftValue = iRightValue) then doAction[counter] := true;
-        3: if (iLeftValue <= iRightValue) then doAction[counter] := true;
-        4: if (iLeftValue >= iRightValue) then doAction[counter] := true;
-        5: if (iLeftValue <> iRightValue) then doAction[counter] := true;
-      end;
-    end;
-
-    if (not bNum) then
+    NewSignature[I] := ActionSignature(config.actionsArray[I, 1], config.actionsArray[I, 2],
+      config.actionsArray[I, 3], config.actionsArray[I, 4], config.actionsArray[I, 6]);
+    if (NewSignature[I] = OldSignature[I]) and
+      SameText(PreviousRules[I, 5], config.actionsArray[I, 5]) then
     begin
-      // not a numeric value - lets do a string comparsion
-      case StrToInt(config.actionsArray[counter, 2]) of
-        0: if (sLeftValue > sRightValue) then doAction[counter] := true;
-        1: if (sLeftValue < sRightValue) then doAction[counter] := true;
-        2: if (sLeftValue = sRightValue) then doAction[counter] := true;
-        3: if (sLeftValue <= sRightValue) then doAction[counter] := true;
-        4: if (sLeftValue >= sRightValue) then doAction[counter] := true;
-        5: if (sLeftValue <> sRightValue) then doAction[counter] := true;
-      end;
+      Match[I] := I;
+      Used[I] := True;
     end;
   end;
-
-  // All actions have been processed using this key.
-  // Delete it so a repeated press is processed.
-  data.cLastKeyPressed := Chr(0);
-
-  // Reset new screen - the following actions may set this again.
-  data.NewScreen(False);
-
-  //
-  // Run any required actions.
-  //
-  for counter := 1 to config.totalactions do
+  for I := 1 to config.totalactions do
+    if Match[I] = 0 then
+      for J := 1 to MaxActions do
+        if not Used[J] and (OldSignature[J] = NewSignature[I]) and
+          SameText(PreviousRules[J, 5], config.actionsArray[I, 5]) then
+        begin
+          Match[I] := J;
+          Used[J] := True;
+          Break;
+        end;
+  // An intentional enable/disable edit still retains the previous condition state.
+  for I := 1 to config.totalactions do
+    if Match[I] = 0 then
+      for J := 1 to MaxActions do
+        if not Used[J] and (OldSignature[J] = NewSignature[I]) then
+        begin
+          Match[I] := J;
+          Used[J] := True;
+          Break;
+        end;
+  for I := 1 to MaxActions do
   begin
-    if (doAction[counter] <> didAction[counter]) then
+    J := Match[I];
+    FActionSignatures[I] := NewSignature[I];
+    if J > 0 then
     begin
-      sAction :=  config.actionsArray[counter, 4];
-      ProcessAction(doAction[counter], sAction, counter);
-      didAction[counter] := doAction[counter];
+      didAction[I] := OldDid[J];
+      FActionDiagnostics[I] := OldDiagnostic[J];
+      FActionLastFired[I] := OldFired[J];
+    end
+    else
+    begin
+      didAction[I] := False;
+      FActionDiagnostics[I] := '';
+      FActionLastFired[I] := 0;
     end;
+  end;
+end;
 
-    // Ugly special case - [the action code needs a rewrite]
-    // If action was caused by a key press then don't record that we have
-    // done it - this will reduce the delay required to reset actions.
-    // This delay impacts the user experience when using keys.
-    if (Pos('MObutton', config.actionsArray[counter, 1]) <> 0) then
-      didAction[counter] := false;
+procedure TLCDSmartieDisplayForm.ActionsTimerTimer(Sender: TObject);
+var
+  Counter: Integer;
+  Key: Char;
+  Signature, Command, Description, Value, Diagnostic: String;
+  RunActions: Boolean;
+  Results: TActionEvaluations;
+begin
+  if FActionsEvaluating or bTerminating or not Assigned(config) or not Assigned(Data) then Exit;
+  FActionsEvaluating := True;
+  try
+    ActionsTimer.Interval := Max(150, config.ActionsTimer);
+    if Assigned(Lcd) and Lcd.ReadKey(Key) then
+    begin
+      UpdateSetupForm(Key);
+      Data.cLastKeyPressed := Key;
+    end;
+    RunActions := not Assigned(SetupForm) or SetupForm.RunActionsWhileOpen.Checked;
+    if RunActions then
+    begin
+      for Counter := 1 to config.totalactions do
+      begin
+        Signature := ActionSignature(config.actionsArray[Counter, 1], config.actionsArray[Counter, 2],
+          config.actionsArray[Counter, 3], config.actionsArray[Counter, 4], config.actionsArray[Counter, 6]);
+        if FActionSignatures[Counter] <> Signature then
+        begin
+          FActionSignatures[Counter] := Signature;
+          FActionDiagnostics[Counter] := '';
+          FActionLastFired[Counter] := 0;
+          didAction[Counter] := False;
+        end;
+        Results[Counter].Signature := Signature;
+        Results[Counter].LastFired := FActionLastFired[Counter];
+        if SameText(config.actionsArray[Counter, 5], 'False') then Continue;
+        Data.EvaluateActionValue(config.actionsArray[Counter, 1], False, Value, Diagnostic);
+        if Diagnostic <> '' then
+        begin
+          Results[Counter].Evaluated := True;
+          Results[Counter].Value := Value;
+          Results[Counter].Error := Diagnostic;
+        end
+        else CompareActionValues(Value, config.actionsArray[Counter, 3],
+          config.actionsArray[Counter, 2], config.actionsArray[Counter, 6], Results[Counter]);
+      end;
+      Data.NewScreen(False);
+      for Counter := 1 to config.totalactions do
+      begin
+        // Another action may just have disabled this rule.
+        if SameText(config.actionsArray[Counter, 5], 'False') then
+        begin
+          Results[Counter].Error := '';
+          Results[Counter].Matched := False;
+        end;
+        if Results[Counter].Error <> '' then
+        begin
+          if FActionDiagnostics[Counter] <> Results[Counter].Error then
+            LogActionEvent(Counter, 'Evaluation error', config.actionsArray[Counter, 1] + ': ' + Results[Counter].Error, '', clRed);
+          FActionDiagnostics[Counter] := Results[Counter].Error;
+          // Failed value retrieval must not trigger or release an already active output.
+          Continue;
+        end;
+        FActionDiagnostics[Counter] := '';
+        if Results[Counter].Matched <> didAction[Counter] then
+        begin
+          Command := config.actionsArray[Counter, 4];
+          if SameText(config.actionsArray[Counter, 5], 'False') then Description := 'Rule disabled'
+          else Description := Format('%s: actual "%s" %s target "%s" (%s)',
+            [config.actionsArray[Counter, 1], Results[Counter].Value,
+             ActionOperator(config.actionsArray[Counter, 2]), config.actionsArray[Counter, 3],
+             Results[Counter].ModeUsed]);
+          try
+            if Results[Counter].Matched then
+            begin
+              ProcessAction(True, Command, Counter);
+              FActionLastFired[Counter] := Now;
+              Results[Counter].LastFired := FActionLastFired[Counter];
+              LogActionEvent(Counter, 'Triggered', Description, Command, clGreen);
+            end
+            else if ActionHasRelease(Command) then
+            begin
+              ProcessAction(False, Command, Counter);
+              LogActionEvent(Counter, 'Released', Description, Command, clNavy);
+            end
+            else LogActionEvent(Counter, 'Reset', Description + ' - ready to trigger again', '', clGrayText);
+          except
+            on E: Exception do
+              LogActionEvent(Counter, 'Command error', E.Message, Command, clRed);
+          end;
+          didAction[Counter] := Results[Counter].Matched;
+        end;
+        // A hardware button is a pulse, so consecutive presses can trigger the same rule.
+        if Pos('MObutton', config.actionsArray[Counter, 1]) <> 0 then didAction[Counter] := False;
+      end;
+      for Counter := config.totalactions + 1 to MaxActions do
+      begin
+        didAction[Counter] := False;
+        FActionSignatures[Counter] := '';
+        FActionDiagnostics[Counter] := '';
+        FActionLastFired[Counter] := 0;
+      end;
+    end;
+    if Assigned(SetupForm) then SetupForm.RefreshActionMonitor(Results, RunActions);
+    Data.cLastKeyPressed := #0;
+  finally
+    FActionsEvaluating := False;
   end;
 end;
 
@@ -1283,50 +2036,37 @@ end;
 procedure TLCDSmartieDisplayForm.TimerRefreshTimer(Sender: TObject);
 var
   counter, h, loop: Integer;
-  line, CCharLine: String;
-  scrolldone: boolean;
+  line: String;
+  scrolldone, RemoteFrame, RowChanged, FrameWritten: Boolean;
+  PreviousGlyphs: TGlyphBank;
+  Sources: TGlyphSources;
+  PreviousChanges: TGlyphChanges;
 begin
   timerRefresh.Interval := 0;
   timerRefresh.Interval := config.refreshRate;
+  if not Assigned(Lcd) or FReinitializingLCD or bTerminating then Exit;
+  UpdateMainWindowLayout;
+  if not TransitionTimer.Enabled then CurrentScreen := activeScreen;
+  Lcd.BeginFrame;
+  FrameWritten := False;
+  if (FDisplayReplayCount > 0) and (GetTickCount64 >= FDisplayReplayAt) and
+    not TransitionTimer.Enabled then
+  begin
+    ForceDisplayFrame;
+    Dec(FDisplayReplayCount);
+    if FDisplayReplayCount > 0 then FDisplayReplayAt := GetTickCount64 + (4 - FDisplayReplayCount) * 250;
+  end;
 
   if ((gotnewlines = false) OR (TransitionTimer.enabled = false))then
   begin
-    if (bNewScreen) and (gotnewlines) then
-    begin
-       bNewScreen := False;
-       customchar('1, 12, 18, 18, 12, 0, 0, 0, 0');
-       customchar('2, 31, 31, 31, 31, 31, 31, 31, 31');
-       customchar('3, 16, 16, 16, 16, 16, 16, 31, 16');
-       customchar('4, 28, 28, 28, 28, 28, 28, 31, 28');
-    end;
-
-    for loop := 1 to 8 do
-      if pos('$CustomChar', config.screen[activeScreen].CustomCharacters[loop]) > 0 then
-      begin
-        CCharLine := copy(config.screen[activeScreen].CustomCharacters[loop],
-        13,
-        length(config.screen[activeScreen].CustomCharacters[loop]) - 13);
-        Delete(CCharLine, -1,1);
-        customchar(CCharLine);
-      end;
+    PreviousGlyphs := customChars;
+    PreviousChanges := customCharsChanged;
+    config.ResolveScreenGlyphs(activeScreen, customChars, Sources);
 
     if iSavedColorMode <> config.colorOption then
     begin
       iSavedColorMode := config.colorOption;
       SetOnscreenBacklight();
-    end;
-
-    if (config.width <> iSavedWidth) or (config.EmulateLCD <> bSavedEmulateLCD) then
-    begin
-      iSavedWidth := config.width;
-      bSavedEmulateLCD := config.EmulateLCD;
-      ResizeWidth();
-    end;
-
-    if config.height <> iSavedHeight then
-    begin
-      iSavedHeight := config.height;
-      ResizeHeight();
     end;
 
     if (canflash) then
@@ -1341,28 +2081,31 @@ begin
     end;
 
     Data.ScreenStart();
-    for counter := 1 to config.height do
-    begin
-      //Application.ProcessMessages;
-      line := config.screen[activeScreen].line[counter].text;
-
-      line := Data.change(line, counter, true);
-
-      // Center the line if requested.
-      if config.screen[activeScreen].line[counter].center then
-        line := CenterText(line, config.width);
-
-      parsedLine[counter] := line;
-      newline[counter] := line;  // Used by screen change transition.
+    Data.BeginStyledBarFrame(Sources);
+    try
+      for counter := 1 to config.height do
+        parsedLine[counter] := Data.change(config.screen[activeScreen].line[counter].text, counter, true);
+      Data.FinishStyledBarFrame(parsedLine, config.height, customChars);
+      for counter := 1 to config.height do
+      begin
+        if config.screen[activeScreen].line[counter].center then
+          parsedLine[counter] := CenterText(parsedLine[counter], config.width);
+        newline[counter] := parsedLine[counter];
+      end;
+    finally
+      Data.EndStyledBarFrame;
     end;
 
-    if (not TransitionTimer.enabled) then SendCustomChars();
+    // Inline commands have now been applied. Send only final changes.
+    for loop := 1 to 8 do
+      customCharsChanged[loop] := PreviousChanges[loop] or
+        not CompareMem(@PreviousGlyphs[loop], @customChars[loop], SizeOf(customChars[loop]));
+    if (not TransitionTimer.enabled) then FrameWritten := SendCustomChars();
     Data.ScreenEnd();
 
-    for h := 1 to MaxLines do
+    for h := 1 to config.height - 1 do
     begin
-      // handle continuing on the next line (if req)
-      if (h < MaxLines) and (config.screen[activeScreen].line[h].contNextLine) then
+      if config.screen[activeScreen].line[h].contNextLine then
       begin
         newline[h + 1] := copy(newline[h], 1 + config.width, length(newline[h]));
         parsedLine[h + 1] := copy(parsedLine[h], 1 + config.width, length(parsedLine[h]));
@@ -1426,34 +2169,24 @@ begin
     for h := 1 to config.height do LastLineLCD[h] := ''; // force display update while doing transition
   end;
 
+  RemoteFrame := InterlockedExchange(FRemoteNeedsFrame, 0) <> 0;
   for h := 1 to config.height do
   begin
     tmpline[h] := ScreenLCD[h].Caption;
-    tmpline[h] := copy(UnescapeAmp(tmpline[h]) + '                                                                                                    ', 1, config.width);
-
-    if tmpline[h] <> LastLineLCD[h] then
+    tmpline[h] := Copy(UnescapeAmp(tmpline[h]) + StringOfChar(' ', config.width), 1, config.width);
+    RowChanged := tmpline[h] <> LastLineLCD[h];
+    if RowChanged then
     begin
       LastLineLCD[h] := tmpline[h];
-      Lcd.setPosition(1, h);
-
-      if config.OneBySixteenFixup then
-      begin
-        Lcd.write(copy(tmpline[h], 0, trunc(config.width / 2)));
-        Lcd.setPosition(1, h+1);
-        Lcd.write(copy(tmpline[h], trunc(config.width / 2)+1, trunc(config.width / 2)));
-      end
-      else
-        Lcd.write(tmpline[h]);
-
-      if assigned(CContext) then
-      begin
-        try
-          CContext.Connection.IOHandler.write(chr(h)+chr(length(tmpline[h]))+tmpline[h]);
-        except
-        end;
-      end;
+      WriteLCDRow(h, tmpline[h]);
+      FrameWritten := True;
     end;
+    if RowChanged or RemoteFrame then SendRemoteRow(h, tmpline[h]);
   end;
+  if FrameWritten then FinishDisplayFrame;
+  // Clear removed rows on a connected receiver after reducing display height.
+  for h := config.height + 1 to FRemoteLastHeight do SendRemoteRow(h, '');
+  FRemoteLastHeight := config.height;
 end;
 
 procedure TLCDSmartieDisplayForm.UpdateTimersState(InSetupState : boolean);
@@ -1499,18 +2232,16 @@ procedure TLCDSmartieDisplayForm.ShowWindow1Click(Sender: TObject);
 begin
   if LCDSmartieDisplayForm.Visible then
   begin // hide
-    config.MainFormPosTop := LCDSmartieDisplayForm.Top;
-    config.MainFormPosLeft := LCDSmartieDisplayForm.Left;
-    config.save;
+    CaptureWindowPosition(Self, config.MainFormPosLeft, config.MainFormPosTop);
+    if not DisplayError then
+      config.save;
     LCDSmartieDisplayForm.Visible:=false;
     WindowState := wsNormal;
   end
   else
   begin // show
-    LCDSmartieDisplayForm.Top := config.MainFormPosTop;
-    LCDSmartieDisplayForm.Left := config.MainFormPosLeft;
-    LCDSmartieDisplayForm.Visible:= true;
-    ResizeHeight;
+    UpdateMainWindowLayout(True);
+    LCDSmartieDisplayForm.Visible := True;
   end;
 end;
 
@@ -1528,11 +2259,17 @@ begin
     LCDSmartieDisplayForm.Visible:=true;
   LCDSmartieDisplayForm.NextScreenTimer.interval := 0; //freeze screen change timer
   SetupForm := TSetupForm.Create(self);
-  with SetupForm do
-    ShowModal;
+  try
+    SetupForm.ShowModal;
+  finally
+    FreeAndNil(SetupForm);
+  end;
 
-  setupform.Free;
-  setupform := nil;
+  if bTerminating then
+  begin
+    Close;
+    Exit;
+  end;
 
   if config.Snapping then
   begin
@@ -1555,17 +2292,7 @@ begin
   UpdateTimersState(false);
     if (not config.screen[activeScreen].settings.bSticky) then
       LCDSmartieDisplayForm.NextScreenTimer.interval := config.screen[activeScreen].settings.showTime*1000;
-  if not DisplayError then
-  begin
-    if (Config.MainFormCaption = '') then
-      LCDSmartieDisplayForm.Caption := 'LCD Smartie ' + GetFmtFileVersion()
-    else
-      LCDSmartieDisplayForm.Caption := Config.MainFormCaption;
-
-    if config.AppendConfigName then
-      LCDSmartieDisplayForm.Caption := LCDSmartieDisplayForm.Caption + ' ' + ExtractFileNameWithoutExt(extractfilename(config.filename));
-  end;
-  trayicon1.Hint:=LCDSmartieDisplayForm.Caption;
+  UpdateDisplayCaption;
 end;
 
 procedure TLCDSmartieDisplayForm.HideButtonClick(Sender: TObject);
@@ -1594,12 +2321,12 @@ end;
 
 procedure TLCDSmartieDisplayForm.Credits1Click(Sender: TObject);
 begin
-  DoCreditsForm;
+  DoCreditsForm(Self);
 end;
 
 procedure TLCDSmartieDisplayForm.LogoImageDblClick(Sender: TObject);
 begin
-  DoCreditsForm;
+  DoCreditsForm(Self);
 end;
 
 procedure TLCDSmartieDisplayForm.NextTheme1Click(Sender: TObject);
@@ -1639,12 +2366,7 @@ var
 begin
   Image := Sender As TImage;
   thisLine := strtoInt(copy(Image.Name, 8));
-  try
-    LineRightScrollImages[thisLine].picture.LoadFromFile(extractfilepath(application.exename) + sSkinDir +
-      config.sSkinPath + '\small_arrow_left_down' + inttostr(thisLine) + '.bmp');
-  except
-    LineRightScrollImages[thisLine].picture.LoadFromResourceName(HInstance, 'small_arrow_left_down' + inttostr(thisLine));
-  end;
+  LoadScrollArrow(LineRightScrollImages[thisLine], 'small_arrow_left_down', thisLine, True);
   line2scroll := thisLine;
   RightManualScrollTimer.enabled := true;
   timerRefresh.enabled := false;
@@ -1658,12 +2380,7 @@ var
 begin
   Image := Sender As TImage;
   thisLine := strtoInt(copy(Image.Name, 8));
-  try
-    LineRightScrollImages[thisLine].picture.LoadFromFile(extractfilepath(application.exename) + sSkinDir +
-      config.sSkinPath + '\small_arrow_left_up' + inttostr(thisLine) + '.bmp');
-  except
-    LineRightScrollImages[thisLine].picture.LoadFromResourceName(HInstance, 'small_arrow_left_up' + inttostr(thisLine));
-  end;
+  LoadScrollArrow(LineRightScrollImages[thisLine], 'small_arrow_left_up', thisLine, True);
   RightManualScrollTimer.enabled := false;
   timerRefresh.enabled := true;
 end;
@@ -1676,12 +2393,7 @@ var
 begin
   Image := Sender As TImage;
   thisLine := strtoInt(copy(Image.Name, 8));
-  try
-    LineLeftScrollImages[thisLine].picture.LoadFromFile(extractfilepath(application.exename) + sSkinDir +
-      config.sSkinPath + '\small_arrow_right_down' + inttostr(thisLine) + '.bmp');
-  except
-    LineLeftScrollImages[thisLine].picture.LoadFromResourceName(HInstance, 'small_arrow_right_down' + inttostr(thisLine));
-  end;
+  LoadScrollArrow(LineLeftScrollImages[thisLine], 'small_arrow_right_down', thisLine, True);
   line2scroll := thisLine;
   LeftManualScrollTimer.enabled := true;
   timerRefresh.enabled := false;
@@ -1695,12 +2407,7 @@ var
 begin
   Image := Sender As TImage;
   thisLine := strtoInt(copy(Image.Name, 8));
-  try
-    LineLeftScrollImages[thisLine].picture.LoadFromFile(extractfilepath(application.exename) + sSkinDir +
-      config.sSkinPath + '\small_arrow_right_up' + inttostr(thisLine) + '.bmp');
-  except
-    LineLeftScrollImages[thisLine].picture.LoadFromResourceName(Hinstance, 'small_arrow_right_up' + inttostr(thisLine));
-  end;
+  LoadScrollArrow(LineLeftScrollImages[thisLine], 'small_arrow_right_up', thisLine, True);
   LeftManualScrollTimer.enabled := false;
   timerRefresh.enabled := true;
 end;
@@ -1708,95 +2415,49 @@ end;
 procedure TLCDSmartieDisplayForm.PreviousImageMouseDown(Sender: TObject; Button: TMouseButton;
   Shift: TShiftState; X, Y: Integer);
 begin
-  try
-    PreviousImage.picture.LoadFromFile(extractfilepath(application.exename) + sSkinDir +
-      config.sSkinPath + '\big_arrow_left_down.bmp');
-  except
-    PreviousImage.picture.LoadFromResourceName(Hinstance, 'big_arrow_left_down');
-  end;
+  LoadSkinAsset(PreviousImage, 'big_arrow_left_down');
 end;
 
 procedure TLCDSmartieDisplayForm.PreviousImageMouseUp(Sender: TObject; Button: TMouseButton; Shift:
   TShiftState; X, Y: Integer);
 begin
-  try
-    PreviousImage.picture.LoadFromFile(extractfilepath(application.exename) + sSkinDir +
-      config.sSkinPath + '\big_arrow_left_up.bmp');
-  except
-    PreviousImage.picture.LoadFromResourceName(HInstance, 'big_arrow_left_up');
-  end;
+  LoadSkinAsset(PreviousImage, 'big_arrow_left_up');
 end;
 
 procedure TLCDSmartieDisplayForm.SetupImageMouseDown(Sender: TObject; Button: TMouseButton;
   Shift: TShiftState; X, Y: Integer);
 begin
-  // this is slightly different as an exception here prevents us
-  // getting into settings to fix a skin issue
-  try
-    if fileexists(extractfilepath(application.exename) + sSkinDir +
-      config.sSkinPath + '\setup_down.bmp') then
-    SetupImage.picture.LoadFromFile(extractfilepath(application.exename) + sSkinDir +
-      config.sSkinPath + '\setup_down.bmp')
-      else
-        SetupImage.picture.LoadFromResourceName(HInstance, 'setup_down');
-  except
-    SetupImage.picture.LoadFromResourceName(HInstance, 'setup_down');
-  end;
+  LoadSkinAsset(SetupImage, 'setup_down');
 end;
 
 procedure TLCDSmartieDisplayForm.SetupImageMouseUp(Sender: TObject; Button: TMouseButton; Shift:
   TShiftState; X, Y: Integer);
 begin
-  try
-    SetupImage.picture.LoadFromFile(extractfilepath(application.exename) + sSkinDir +
-      config.sSkinPath + '\setup_up.bmp');
-  except
-    SetupImage.picture.LoadFromResourceName(HInstance, 'setup_up');
-  end;
+  LoadSkinAsset(SetupImage, 'setup_up');
 end;
 
 procedure TLCDSmartieDisplayForm.HideImageMouseDown(Sender: TObject; Button: TMouseButton;
   Shift: TShiftState; X, Y: Integer);
 begin
-  try
-    HideImage.picture.LoadFromFile(extractfilepath(application.exename) + sSkinDir +
-      config.sSkinPath + '\hide_down.bmp');
-  except
-    HideImage.picture.LoadFromResourceName(HInstance, 'hide_down');
-  end;
+  LoadSkinAsset(HideImage, 'hide_down');
 end;
 
 procedure TLCDSmartieDisplayForm.HideImageMouseUp(Sender: TObject; Button: TMouseButton; Shift:
   TShiftState; X, Y: Integer);
 begin
-  try
-    HideImage.picture.LoadFromFile(extractfilepath(application.exename) + sSkinDir +
-      config.sSkinPath + '\hide_up.bmp');
-  except
-    HideImage.picture.LoadFromResourceName(HInstance, 'hide_up');
-  end;
+  LoadSkinAsset(HideImage, 'hide_up');
 end;
 
 procedure TLCDSmartieDisplayForm.NextScreenImageMouseDown(Sender: TObject; Button: TMouseButton;
   Shift: TShiftState; X, Y: Integer);
 begin
-  try
-    NextScreenImage.picture.LoadFromFile(extractfilepath(application.exename) + sSkinDir +
-      config.sSkinPath + '\big_arrow_right_down.bmp');
-  except
-    NextScreenImage.picture.LoadFromResourceName(HInstance, 'big_arrow_right_down');
-  end;
+  LoadSkinAsset(NextScreenImage, 'big_arrow_right_down');
 end;
 
 procedure TLCDSmartieDisplayForm.NextScreenImageMouseUp(Sender: TObject; Button: TMouseButton; Shift:
   TShiftState; X, Y: Integer);
 begin
-  try
-    NextScreenImage.picture.LoadFromFile(extractfilepath(application.exename) + sSkinDir +
-      config.sSkinPath + '\big_arrow_right_up.bmp');
-  except
-    NextScreenImage.picture.LoadFromResourceName(HInstance, 'big_arrow_right_up');
-  end;
+  LoadSkinAsset(NextScreenImage, 'big_arrow_right_up');
 end;
 
 
@@ -1807,6 +2468,20 @@ end;
 ////                                                                       ////
 ///////////////////////////////////////////////////////////////////////////////
 ///////////////////////////////////////////////////////////////////////////////
+
+procedure TLCDSmartieDisplayForm.UpdateDisplayCaption;
+begin
+  if not DisplayError then
+  begin
+    if Config.MainFormCaption = '' then
+      Caption := 'LCD Smartie ' + GetFmtFileVersion()
+    else
+      Caption := Config.MainFormCaption;
+    if config.AppendConfigName then
+      Caption := Caption + ' ' + ExtractFileNameWithoutExt(ExtractFileName(config.filename));
+  end;
+  TrayIcon1.Hint := Caption;
+end;
 
 procedure TLCDSmartieDisplayForm.InitLCD();
 var
@@ -1840,65 +2515,176 @@ begin
     end;
   end;
 
-  customchar('1, 12, 18, 18, 12, 0,   0,  0,  0');
-  customchar('2, 31, 31, 31, 31, 31, 31, 31, 31');
-  customchar('3, 16, 16, 16, 16, 16, 16, 31, 16');
-  customchar('4, 28, 28, 28, 28, 28, 28, 31, 28');
-
+  UpdateDisplayCaption;
   Lcd.setContrast(config.DLL_contrast);
   Lcd.setBrightness(config.DLL_brightness);
 
   DoFullDisplayDraw();
-
+  FDisplayReplayCount := 0;
+  FLastDisplayFrameError := '';
+  if not DisplayError and (Lcd is TLCD_DLL) then ScheduleDisplayReplay(3, 250);
   UpdateTimersState(assigned(SetupForm));
 end;
 
-procedure TLCDSmartieDisplayForm.FiniLCD(WriteShutdownMessage : boolean);
+procedure TLCDSmartieDisplayForm.WriteLCDRow(Row: Integer; const Text: String);
 var
-  h : integer;
-  row : string;
+  HalfWidth: Integer;
 begin
-  timerRefresh.enabled := false;  // stop updates to lcd
+  if not Assigned(Lcd) then Exit;
+  Lcd.SetPosition(1, Row);
+  if config.OneBySixteenFixup then
+  begin
+    HalfWidth := config.Width div 2;
+    Lcd.Write(Copy(Text, 1, HalfWidth));
+    Lcd.SetPosition(1, Row + 1);
+    Lcd.Write(Copy(Text, HalfWidth + 1, HalfWidth));
+  end
+  else
+    Lcd.Write(Text);
+end;
 
+procedure TLCDSmartieDisplayForm.SendRemoteRow(Row: Integer; const Text: String);
+var
+  ContextList: TList;
+  Context: TIdContext;
+begin
+  if not Assigned(IdTCPServer1) then Exit;
+  ContextList := IdTCPServer1.Contexts.LockList;
   try
-    if assigned(Lcd) then begin
-      if WriteShutdownMessage then begin
+    Context := CContext;
+    if Assigned(Context) and (ContextList.IndexOf(Context) >= 0) then
+    try
+      Context.Connection.IOHandler.Write(Chr(Row) + Chr(Length(Text)) + Text);
+    except
+      on E: Exception do
+        OutputDebugString(PChar('Remote display write: ' + E.Message));
+    end;
+  finally
+    IdTCPServer1.Contexts.UnlockList;
+  end;
+end;
 
-        for h := 1 to config.Height do
-          begin
-            row := Data.change(Config.ShutdownMessage[h]); // now we can use variables in shutdown message
-            row := copy(row + '                                                                                                   ', 0, config.Width);
+procedure TLCDSmartieDisplayForm.FlushRemoteDisplay;
+var
+  ContextList: TList;
+  Context: TIdContext;
+begin
+  if not Assigned(IdTCPServer1) then Exit;
+  ContextList := IdTCPServer1.Contexts.LockList;
+  try
+    Context := CContext;
+    if Assigned(Context) and (ContextList.IndexOf(Context) >= 0) then
+    try
+      if Context.Connection.IOHandler.WriteBufferingActive then
+        Context.Connection.IOHandler.WriteBufferFlush;
+    except
+      on E: Exception do
+        OutputDebugString(PChar('Remote display flush: ' + E.Message));
+    end;
+  finally
+    IdTCPServer1.Contexts.UnlockList;
+  end;
+end;
 
-            if config.OneBySixteenFixup then
-            begin
-              Lcd.write(copy(row, 0, trunc(config.width / 2)));
-              Lcd.setPosition(1, h+1);
-              Lcd.write(copy(row, trunc(config.width / 2)+1, trunc(config.width / 2)));
-            end
-            else
-            begin
-              Lcd.setPosition(1, h);
-              Lcd.write(row);
-            end;
-            Sleep(20);
-          end;
-        Lcd.setbacklight(false);
+procedure TLCDSmartieDisplayForm.FiniLCD(WriteShutdownMessage: Boolean);
+const
+  ShutdownSettleTime = 250;
+var
+  Row, Slot: Integer;
+  Text: TScreenText;
+  Sources: TGlyphSources;
+  BaseGlyphs, PreviousGlyphs: TGlyphBank;
+begin
+  FDisplayReplayCount := 0;
+  timerRefresh.Enabled := False;
+  ActionsTimer.Enabled := False;
+  NextScreenTimer.Enabled := False;
+  TransitionTimer.Enabled := False;
+  LeftManualScrollTimer.Enabled := False;
+  RightManualScrollTimer.Enabled := False;
+  ScrollFlashTimer.Enabled := False;
+  try
+    if not WriteShutdownMessage and Assigned(Lcd) then Lcd.Flush;
+    if WriteShutdownMessage and Assigned(config) and
+      (Assigned(Lcd) or Assigned(IdTCPServer1)) then
+    begin
+      // Evaluate all commands before sending chars and text to the display.
+      doesflash := False;
+      PreviousGlyphs := customChars;
+      Sources := Default(TGlyphSources);
+      if (activeScreen >= 1) and (activeScreen <= MaxScreens) then
+        config.ResolveScreenGlyphs(activeScreen, BaseGlyphs, Sources);
+      if Assigned(Data) then Data.BeginStyledBarFrame(Sources);
+      try
+        for Row := 1 to config.Height do
+        begin
+          Text[Row] := config.ShutdownMessage[Row];
+          if Assigned(Data) then Text[Row] := Data.change(Text[Row], Row);
+        end;
+        if Assigned(Data) then Data.FinishStyledBarFrame(Text, config.Height, customChars);
+      finally
+        if Assigned(Data) then Data.EndStyledBarFrame;
       end;
-      Lcd.Destroy();
+      for Slot := 1 to 8 do
+        customCharsChanged[Slot] := customCharsChanged[Slot] or
+          not CompareMem(@PreviousGlyphs[Slot], @customChars[Slot], SizeOf(TCustomArray));
+      for Row := 1 to config.Height do
+        Text[Row] := Copy(Text[Row] + StringOfChar(' ', config.Width), 1, config.Width);
+
+      if Assigned(Lcd) then
+      try
+        SendCustomChars;
+      except
+        on E: Exception do
+          OutputDebugString(PChar('LCD shutdown chars: ' + E.Message));
+      end;
+      for Row := 1 to config.Height do
+      begin
+        try
+          WriteLCDRow(Row, Text[Row]);
+        except
+          on E: Exception do
+            OutputDebugString(PChar('LCD shutdown row: ' + E.Message));
+        end;
+        SendRemoteRow(Row, Text[Row]);
+        Sleep(20);
+      end;
+
+      if Assigned(Lcd) then
+        Lcd.Flush;
+      FlushRemoteDisplay;
+      // Older drivers have no drain export. Allow queued serial, USB and TCP writes to settle.
+      Sleep(ShutdownSettleTime);
+
+      if Assigned(Lcd) then
+      begin
+        Lcd.SetBacklight(False);
+        Lcd.Flush;
+        Sleep(20);
+      end;
     end;
   except
-  on E: Exception do
-    begin
-      showmessage('Exception: ' + E.Message);
-    end;
+    on E: Exception do
+      OutputDebugString(PChar('LCD shutdown: ' + E.Message));
   end;
-  Lcd := nil;
+  try
+    FreeAndNil(Lcd);
+  except
+    on E: Exception do
+      OutputDebugString(PChar('LCD driver close: ' + E.Message));
+  end;
 end;
 
 procedure TLCDSmartieDisplayForm.ReInitLCD();
 begin
-  FiniLCD(false);
-  InitLCD();
+  if FReinitializingLCD or bTerminating then Exit;
+  FReinitializingLCD := True;
+  try
+    FiniLCD(False);
+    InitLCD();
+  finally
+    FReinitializingLCD := False;
+  end;
 end;
 
 
@@ -1912,55 +2698,36 @@ end;
 
 procedure TLCDSmartieDisplayForm.customchar(fline: String);
 var
-  character: Integer;
-  waarde: Array[0..7] of Byte;
-  i: Integer;
-  iPosStart, iPosEnd: Integer;
-
+  Slot, Row: Integer;
+  Glyph: UConfig.TCustomArray;
 begin
-  iPosEnd := pos(',', fline);
-  try
-    character := StrToIntN(fline, 1, iPosEnd-1);
-
-  except
-    Exit;
-  end;
-  for i := 0 to 6 do
-  begin
-    iPosStart := iPosEnd + 1;
-    iPosEnd := PosEx(',', fline, iPosStart);
-    try
-      waarde[i] := StrToIntN(fline, iPosStart, iPosEnd-iPosStart);
-    except
-      exit;
+  if not TryParseCustomGlyphRows(fline, Slot, Glyph) then Exit;
+  for Row := Low(Glyph) to High(Glyph) do
+    if Glyph[Row] <> customChars[Slot, Row] then
+    begin
+      customChars[Slot] := Glyph;
+      customCharsChanged[Slot] := True;
+      Exit;
     end;
-  end;
-  waarde[7] := StrToIntN(fline, iPosEnd+1, length(fline)-iPosEnd);
-
-  // Only send if not already defined.
-  i := 0;
-  while (i <= 7) and (waarde[i] = customChars[character, i]) do Inc(i);
-
-  if (i <= 7) then
-  begin
-    customCharsChanged[character] := true;
-    for i := 0 to 7 do customChars[character, i] := waarde[i];
-  end;
 end;
 
-procedure TLCDSmartieDisplayForm.SendCustomChars;
+function TLCDSmartieDisplayForm.SendCustomChars: Boolean;
 var
-  i: Integer;
+  i, Row: Integer;
 begin
+  Result := False;
   for i:= 1 to 8 do
   begin
     if (customCharsChanged[i]) then
     begin
       Lcd.customChar(i, customChars[i]);
+      Result := True;
       customCharsChanged[i] := false;
-      FontManager.CustomChar(i, customChars[i]);
+      FDisplayedGlyphs[i] := customChars[i];
     end;
   end;
+  if Result then
+    for Row := 1 to MaxLines do LineLCDPanels[Row].SetGlyphs(FDisplayedGlyphs);
 end;
 
 
@@ -1994,16 +2761,30 @@ begin
   end;
 end;
 
+type
+  PActionText = ^String;
+
 procedure ProcessTimer(AWnd: HWND; AMsg: UINT; AIDEvent: UINT_PTR; ATicks: DWORD); stdcall;
 var
-  st: string;
-  p: pointer;
+  Text: PActionText;
 begin
+  if not bTerminating and Assigned(SetupForm) and not SetupForm.RunActionsWhileOpen.Checked then
+  begin
+    SetTimer(AWnd, AIDEvent, 250, @ProcessTimer);
+    Exit;
+  end;
   KillTimer(AWnd, AIDEvent);
-  p := pointer(AIDEvent);
-  st := string(p^);
-  LCDSmartieDisplayForm.ProcessAction(true, st, 0);
-  freemem(p);
+  Text := PActionText(AIDEvent);
+  try
+    if not bTerminating then
+    try
+      LCDSmartieDisplayForm.ProcessAction(True, Text^, 0);
+    except
+      on E: Exception do LCDSmartieDisplayForm.LogActionEvent(0, 'Delayed command error', E.Message, Text^, clRed);
+    end;
+  finally
+    Dispose(Text);
+  end;
 end;
 
 procedure TActionURLThread.Execute;
@@ -2017,6 +2798,59 @@ begin
   finally
     URLThread.Free;
   end;
+end;
+
+procedure TLCDSmartieDisplayForm.LogActionEvent(Rule: Integer; const EventText, DetailText, CommandText: String; TextColor: TColor);
+var Index: Integer; Entry: TActionLogEntry;
+  function SingleLine(const Value: String): String;
+  begin
+    Result := StringReplace(StringReplace(Value, #13, ' ', [rfReplaceAll]), #10, ' ', [rfReplaceAll]);
+  end;
+begin
+  if not Assigned(ActionLogList) then Exit;
+  Entry.TimeText := FormatDateTime('yyyy-mm-dd hh:nn:ss.zzz', Now);
+  if Rule > 0 then Entry.RuleText := 'Rule ' + IntToStr(Rule)
+  else Entry.RuleText := '-';
+  Entry.EventText := EventText;
+  Entry.DetailText := SingleLine(DetailText);
+  Entry.CommandText := SingleLine(CommandText);
+  Entry.Text := Entry.TimeText + ' | ' + Entry.RuleText + ' | ' + Entry.EventText +
+    ' | ' + Entry.DetailText + ' | ' + Entry.CommandText;
+  Entry.TextColor := TextColor;
+  if FActionLogCount = Length(FActionLogHistory) then
+  begin
+    if ActionLogMatches(FActionLogHistory[FActionLogStart]) then
+    begin
+      if ActionLogList.Items.Count > 0 then
+      begin
+        if ActionLogList.Items[0].Selected then ActionLogDetails.Clear;
+        ActionLogList.Items.Delete(0);
+      end;
+      Dec(FActionLogVisible);
+    end;
+    FActionLogStart := (FActionLogStart + 1) mod Length(FActionLogHistory);
+    Dec(FActionLogCount);
+  end;
+  Index := (FActionLogStart + FActionLogCount) mod Length(FActionLogHistory);
+  FActionLogHistory[Index] := Entry;
+  Inc(FActionLogCount);
+  if ActionLogMatches(Entry) then
+  begin
+    AppendActionLogLine(Entry);
+    ActionLogFollowChanged(nil);
+  end;
+  UpdateActionLogCount;
+end;
+
+procedure TLCDSmartieDisplayForm.SetAppliedActionEnabled(Index: Integer; Enabled: Boolean);
+var Previous, Current: String;
+begin
+  if (Index < 1) or (Index > config.totalactions) then
+    raise ERangeError.Create('Action number out of range.');
+  Previous := config.actionsArray[Index, 5];
+  if Enabled then Current := 'True' else Current := 'False';
+  config.actionsArray[Index, 5] := Current;
+  if Assigned(SetupForm) then SetupForm.SyncAppliedActionEnabled(Index, Previous, Current);
 end;
 
 procedure TLCDSmartieDisplayForm.ProcessAction(bDoAction: Boolean; sAction: String; ActionIndex: integer);
@@ -2033,59 +2867,45 @@ var
   numArgs: Cardinal;
   sSecondAction: String;
   uiPlugin: Cardinal;
-  p: pointer;
+  p: PActionText;
   u: uint_ptr;
   ActionURLThread: TActionURLThread;
-  ActionLogMemoTextStart: integer;
-  ActionLogMemoTextLen: integer;
 begin
-  while ActionLogMemo.Lines.Count > 500 do
-    ActionLogMemo.Lines.Delete(0);
-
-  if bDoAction then
-    temp1 := 'True'
-  else
-    temp1 := 'False';
-
-  ActionLogMemo.Lines.Add(DateTimeToStr(Now) + ' Rule: ' + inttostr(ActionIndex) + ' Action: ' + sAction + ' DoAction: ' + temp1);
-  ActionLogMemoTextStart := SendMessage(ActionLogMemo.handle, EM_LINEINDEX, ActionLogMemo.Lines.Count - 1, 0);
-  ActionLogMemoTextLen := SendMessage(ActionLogMemo.handle, EM_LINELENGTH, ActionLogMemoTextStart, 0);
-
-  with ActionLogMemo do
-  begin
-    if temp1 = 'True' then
-      SetRangeColor(ActionLogMemoTextStart, ActionLogMemoTextLen, clGreen)
-    else
-      SetRangeColor(ActionLogMemoTextStart, ActionLogMemoTextLen, clRed);
-  end;
-
+  if (ActionIndex = 0) and bDoAction then
+    LogActionEvent(0, 'Command dispatched', '', sAction, clGreen);
 
   // do these first and clear the string to prevent the embedded action from being run now
   if (bDoAction) then
   begin
     while decodeArgs(sAction, 'ActionAfterSecs', 2, args, prefix, postfix, numargs) do
     begin
+      RequiredParameters(numargs, 2, 2);
+      if not TryStrToInt(args[1], iTemp) or (iTemp < 0) or (iTemp > High(Integer) div 1000) then
+        raise EConvertError.Create('Invalid action delay.');
       sAction := '';
-      p := getmem(length(args[0]) + 1);
-      u := qword(p);
-      string(p^) := args[0];
-      SetTimer(self.Handle, u, strtoint(args[1]) * 1000, @ProcessTimer);
+      New(p);
+      p^ := args[0];
+      u := UIntPtr(p);
+      if SetTimer(Self.Handle, u, Max(1, iTemp * 1000), @ProcessTimer) = 0 then
+      begin
+        Dispose(p);
+        raise EInOutError.Create('Could not schedule delayed action.');
+      end;
     end;
 
     while decodeArgs(sAction, 'ActionAndDisable', 2, args, prefix, postfix, numargs) do
     begin
       sAction := '';
+      RequiredParameters(numargs, 1, 1);
       ProcessAction(bDoAction, args[0], 0);
-      config.actionsArray[ActionIndex, 5] := 'False';
+      if ActionIndex > 0 then SetAppliedActionEnabled(ActionIndex, False);
     end;
 
     while decodeArgs(sAction, 'EnableAction', 2, args, prefix, postfix, numargs) do
     begin
       sAction := '';
-      if strtoint(args[1]) = 0 then
-        config.actionsArray[strtoint(args[0]), 5] := 'False'
-      else
-        config.actionsArray[strtoint(args[0]), 5] := 'True'
+      RequiredParameters(numargs, 2, 2);
+      SetAppliedActionEnabled(StrToInt(args[0]), StrToInt(args[1]) <> 0);
     end;
   end;
 
@@ -2173,7 +2993,8 @@ begin
       begin
         try
           uiPlugin := data.FindPlugin(args[0]);
-          sSecondAction := data.CallPlugin(uiPlugin, StrToInt(args[1]), args[2], args[3]);
+          sSecondAction := data.CallPluginToken(uiPlugin, args[1], args[2], args[3]);
+          if IsPluginDiagnostic(sSecondAction) then raise Exception.Create(sSecondAction);
           ProcessAction(True, sSecondAction, 0);
         except
           on EConvertError do begin {ignore} end;
@@ -2459,6 +3280,57 @@ begin
   end;
 end;
 
+procedure TLCDSmartieDisplayForm.ScheduleDisplayReplay(Attempts: Integer; Delay: QWord);
+var DueAt: QWord;
+begin
+  DueAt := GetTickCount64 + Delay;
+  if (FDisplayReplayCount = 0) or (DueAt < FDisplayReplayAt) then FDisplayReplayAt := DueAt;
+  FDisplayReplayCount := Max(FDisplayReplayCount, Attempts);
+end;
+
+procedure TLCDSmartieDisplayForm.ForceDisplayFrame;
+var Slot: Integer;
+begin
+  DoFullDisplayDraw;
+  for Slot := 1 to 8 do customCharsChanged[Slot] := True;
+end;
+
+procedure TLCDSmartieDisplayForm.FinishDisplayFrame;
+begin
+  if not Assigned(Lcd) then Exit;
+  Lcd.Flush;
+  if Lcd.FrameError <> '' then
+  begin
+    if FLastDisplayFrameError <> Lcd.FrameError then
+      OutputDebugString(PChar('Display driver frame failed: ' + Lcd.FrameError));
+    FLastDisplayFrameError := Lcd.FrameError;
+    ScheduleDisplayReplay(1, 500);
+  end
+  else if FLastDisplayFrameError <> '' then
+  begin
+    OutputDebugString(PChar('Display driver frame callbacks recovered'));
+    FLastDisplayFrameError := '';
+  end;
+end;
+
+procedure TLCDSmartieDisplayForm.RefreshAppliedScreen;
+begin
+  if bTerminating or FReinitializingLCD or not Assigned(Data) or not Assigned(Lcd) then Exit;
+  if (activeScreen < 1) or (activeScreen > MaxScreens) then Exit;
+  // Cancel any unfinished transition and render the applied screen in place.
+  TransitionTimer.Enabled := False;
+  gotnewlines := False;
+  CurrentScreen := activeScreen;
+  TransitionTemp2 := config.screen[activeScreen].settings.TransitionStyle;
+  TempTransitionTimerInterval := config.screen[activeScreen].settings.TransitionTime * 100;
+  if (not config.screen[activeScreen].settings.enabled) or (TransitionTemp2 = UConfig.tsNone) then
+    TempTransitionTimerInterval := 1;
+  ResetScrollPositions;
+  ForceDisplayFrame;
+  if Lcd is TLCD_DLL then ScheduleDisplayReplay(1, 250);
+  TimerRefreshTimer(nil);
+end;
+
 procedure TLCDSmartieDisplayForm.ResetScrollPositions;
 var
   y: Integer;
@@ -2525,16 +3397,16 @@ begin
   tmpline[line] := copy (scroll(parsedLine[line], line, direction)
     + '                                                                                                    ', 1, config.width);
   ScreenLCD[line].caption := EscapeAmp(tmpline[line]);
-  Lcd.setPosition(1, line);
-  Lcd.write(tmpline[line]);
+  Lcd.BeginFrame;
+  WriteLCDRow(line, tmpline[line]);
+  FinishDisplayFrame;
+  SendRemoteRow(line, tmpline[line]);
+end;
 
-  if assigned(CContext) then
-  begin
-    try
-      CContext.Connection.IOHandler.write(chr(line)+chr(length(tmpline[line]))+tmpline[line]);
-    except
-    end;
-  end;
+procedure TLCDSmartieDisplayForm.GetPreviewSkinColors(out Foreground, Background: TColor);
+begin
+  Foreground := ForgroundColorOn;
+  Background := BackgroundColorOn;
 end;
 
 procedure TLCDSmartieDisplayForm.SetOnscreenBacklight;
@@ -2650,25 +3522,15 @@ begin
   TransCycle := 0;
   iLastRandomTranCycle := 0;
 
-  for y := 1 to MaxCols do
-  begin
-    GuessArray[1, y] := false;
-    GuessArray[2, y] := false;
-    GuessArray[3, y] := false;
-    GuessArray[4, y] := false;
-    GuessArray[5, y] := false;
-    GuessArray[6, y] := false;
-    GuessArray[7, y] := false;
-    GuessArray[8, y] := false;
-  end;
+  FillChar(GuessArray, SizeOf(GuessArray), 0);
 
   TempTransitionTimerInterval := ascreen.TransitionTime*100;
 
   TransitionTemp := TransitionTemp2;
   TransitionTemp2 := ascreen.TransitionStyle;
 
-  if not ascreen.enabled then TransitionTemp2 := tsNone;
-  if TransitionTemp2 = tsNone then TempTransitionTimerInterval := 1;
+  if not ascreen.enabled then TransitionTemp2 := UConfig.tsNone;
+  if TransitionTemp2 = UConfig.tsNone then TempTransitionTimerInterval := 1;
 
   if (config.width >= 40) then
     ScreenNumberPanel.Caption := 'Theme: ' + IntToStr(activetheme + 1) + ' Screen: ' +
@@ -2676,7 +3538,6 @@ begin
   else
     ScreenNumberPanel.Caption := IntToStr(activetheme + 1) + ' | ' + IntToStr(activeScreen);
 
-  bNewScreen := True;
   data.NewScreen(True);
 
 end;
@@ -2820,7 +3681,7 @@ begin
 
     tsRandomChars : begin //random blocks
 
-      for x := 1 to MaxLines do
+      for x := 1 to config.height do
       begin
         GuessRegister[x] := copy(UnescapeAmp(ScreenLCD[x].caption) +
           '                                                                                                   ', 1, config.width);
@@ -2829,7 +3690,7 @@ begin
       for x := iLastRandomTranCycle to
         round((config.width/maxTransCycles)*TransCycle)-1 do
       begin
-        for line := 1 to MaxLines do
+        for line := 1 to config.height do
         begin
           Guess := DoGuess(line);
           GuessRegister[line] := copy(GuessRegister[line], 1, Guess-1) +
@@ -2838,7 +3699,7 @@ begin
         end;
       end;
       iLastRandomTranCycle := round((config.width/maxTransCycles)*TransCycle);
-      for x := 1 to MaxLines do
+      for x := 1 to config.height do
       begin
         ScreenLCD[x].caption := EscapeAmp(GuessRegister[x]);
       end;
@@ -3020,9 +3881,10 @@ begin
       TIdSSLIOHandlerSocketBase(AContext.Connection.IOHandler).PassThrough := false;
   if ( AContext.Connection.IOHandler.ReadLn = config.RemoteSendPassword) then
   begin
+    AContext.Connection.IOHandler.DefStringEncoding := IndyTextEncoding_ASCII;
+    AContext.Connection.IOHandler.DefAnsiEncoding := IndyTextEncoding_ASCII;
     CContext := AContext;
-    CContext.Connection.IOHandler.DefStringEncoding := IndyTextEncoding_ASCII;
-    CContext.Connection.IOHandler.DefAnsiEncoding := IndyTextEncoding_ASCII;
+    InterlockedExchange(FRemoteNeedsFrame, 1);
   end;
 end;
 
@@ -3033,7 +3895,7 @@ end;
 
 procedure TLCDSmartieDisplayForm.ServerDisconnect(AContext: TIdContext);
 begin
-  CContext := nil;
+  if CContext = AContext then CContext := nil;
 end;
 
 end.

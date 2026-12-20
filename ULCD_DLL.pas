@@ -28,6 +28,7 @@ type
   public
     procedure SetPosition(X, Y: integer); override;
     procedure Write(Str: string); override;
+    procedure Flush; override;
     procedure CustomChar(Chr: integer; Data: array of byte); override;
     procedure Setbacklight(On: boolean); override;
     function  ReadKey(var Key: char) : Boolean; override;
@@ -44,6 +45,7 @@ type
     MyDLL: HMODULE;
     InitFunc : TInitFunc;
     DoneProc : TDoneProc;
+    FlushProc : TDoneProc;
     SetPositionProc : TSetPositionProc;
     WriteProc : TWriteProc;
     CustomCharProc : TCustomChar;
@@ -58,6 +60,7 @@ type
     CustomCharIndex : array[1..8] of byte;
     SetColorProc: TSetColorProc;
     OK : boolean;
+    InitAttempted: Boolean;
   end;
 
 implementation
@@ -70,87 +73,79 @@ var
   S : string;
   Loop : byte;
 begin
-  MyDLL := 0;
-  InitFunc := nil;
-  DoneProc := nil;
-  SetPositionProc := nil;
-  WriteProc := nil;
-  CustomCharProc := nil;
-  ReadKeyFunc := nil;
-  SetBacklightProc := nil;
-  SetContrastProc := nil;
-  SetBrightnessProc := nil;
-  PowerResumeProc := nil;
-  SetGPOProc := nil;
-  SetFanProc := nil;
-  CustomIndex := nil;
+  inherited Create;
   CustomCharIndex[1] := 176;
   CustomCharIndex[2] := 158;
   for Loop := 3 to 8 do
     CustomCharIndex[Loop] := 128+Loop;
-  OK := false;
-  if (DLLName = '') then exit;
-  OK := true;
-  S := extractfilepath(paramstr(0))+'displays\'+DLLName;
-  if not FileExists(S) then begin
-    raise EInOutError.Create('DLL not found: '+S);
-    OK := false;
-  end;
-  if OK then begin
-    try
-      MyDLL := LoadLibrary(pchar(S));
-      if not (MyDll = 0) then begin
-        InitFunc := GetProcAddress(MyDLL,pchar('DISPLAYDLL_Init'));
-        DoneProc := GetProcAddress(MyDLL,pchar('DISPLAYDLL_Done'));
-        SetPositionProc := GetProcAddress(MyDLL,pchar('DISPLAYDLL_SetPosition'));
-        WriteProc := GetProcAddress(MyDLL,pchar('DISPLAYDLL_Write'));
-        CustomCharProc := GetProcAddress(MyDLL,pchar('DISPLAYDLL_CustomChar'));
-        ReadKeyFunc := GetProcAddress(MyDLL,pchar('DISPLAYDLL_ReadKey'));
-        SetBacklightProc := GetProcAddress(MyDLL,pchar('DISPLAYDLL_SetBacklight'));
-        SetContrastProc := GetProcAddress(MyDLL,pchar('DISPLAYDLL_SetContrast'));
-        SetBrightnessProc := GetProcAddress(MyDLL,pchar('DISPLAYDLL_SetBrightness'));
-        PowerResumeProc := GetProcAddress(MyDLL,pchar('DISPLAYDLL_PowerResume'));
-        SetGPOProc := GetProcAddress(MyDLL,pchar('DISPLAYDLL_SetGPO'));
-        SetFanProc := GetProcAddress(MyDLL,pchar('DISPLAYDLL_SetFan'));
-        CustomIndex := GetProcAddress(MyDLL,pchar('DISPLAYDLL_CustomCharIndex'));
-        SetColorProc := GetProcAddress(MyDLL,pchar('DISPLAYDLL_SetColor'));
-      end;
-    except
-      on E:Exception do begin
-        OK := false;
-        raise EInOutError.Create('Exception while loading DLL.');
-      end;
-    end;
-  end;
-  if OK then begin
-    if assigned(InitFunc) then begin
-      OK := false;
-      S := string(InitFunc(SizeX,SizeY,pchar(StartupParameters),@OK));
-      if not OK then
-        raise EInOutError.Create('DLL Initialize error: '+S)
-      else begin
-        if assigned(CustomIndex) then begin
-          for Loop := 1 to 8 do
-            CustomCharIndex[Loop] := CustomIndex(Loop);
-        end;
-      end;
-    end;
-  end;
-  inherited;
+  S := ExtractFilePath(ParamStr(0)) + 'displays\' + DLLName;
+  if not FileExists(S) then
+    raise EInOutError.Create('DLL not found: ' + S);
+  MyDLL := LoadLibrary(PChar(S));
+  if MyDLL = 0 then
+    raise EInOutError.Create('Unable to load display DLL ' + DLLName + ': ' + SysErrorMessage(GetLastError));
+
+  InitFunc := GetProcAddress(MyDLL, PChar('DISPLAYDLL_Init'));
+  DoneProc := GetProcAddress(MyDLL, PChar('DISPLAYDLL_Done'));
+  FlushProc := GetProcAddress(MyDLL, PChar('DISPLAYDLL_Flush'));
+  SetPositionProc := GetProcAddress(MyDLL, PChar('DISPLAYDLL_SetPosition'));
+  WriteProc := GetProcAddress(MyDLL, PChar('DISPLAYDLL_Write'));
+  CustomCharProc := GetProcAddress(MyDLL, PChar('DISPLAYDLL_CustomChar'));
+  ReadKeyFunc := GetProcAddress(MyDLL, PChar('DISPLAYDLL_ReadKey'));
+  SetBacklightProc := GetProcAddress(MyDLL, PChar('DISPLAYDLL_SetBacklight'));
+  SetContrastProc := GetProcAddress(MyDLL, PChar('DISPLAYDLL_SetContrast'));
+  SetBrightnessProc := GetProcAddress(MyDLL, PChar('DISPLAYDLL_SetBrightness'));
+  PowerResumeProc := GetProcAddress(MyDLL, PChar('DISPLAYDLL_PowerResume'));
+  SetGPOProc := GetProcAddress(MyDLL, PChar('DISPLAYDLL_SetGPO'));
+  SetFanProc := GetProcAddress(MyDLL, PChar('DISPLAYDLL_SetFan'));
+  CustomIndex := GetProcAddress(MyDLL, PChar('DISPLAYDLL_CustomCharIndex'));
+  SetColorProc := GetProcAddress(MyDLL, PChar('DISPLAYDLL_SetColor'));
+  if not Assigned(InitFunc) then
+    raise EInOutError.Create('Missing DISPLAYDLL_Init in ' + DLLName);
+
+  // Even a failed initialization can have opened a socket or serial port.
+  InitAttempted := True;
+  S := String(InitFunc(SizeX, SizeY, PChar(StartupParameters), @OK));
+  if not OK then
+    raise EInOutError.Create('DLL Initialize error: ' + S);
+  if Assigned(CustomIndex) then
+    for Loop := 1 to 8 do
+      CustomCharIndex[Loop] := CustomIndex(Loop);
 end;
 
 destructor TLCD_DLL.Destroy;
 begin
-  if not (MyDLL = 0) then begin
-    if assigned(DoneProc) then begin
-      try
-        DoneProc;
-      except
+  OK := False;
+  try
+    if MyDLL <> 0 then
+    try
+      if InitAttempted and Assigned(DoneProc) then
+      begin
+        InitAttempted := False;
+        try
+          DoneProc;
+        except
+          on E: Exception do OutputDebugString(PChar('Display driver cleanup: ' + E.Message));
+        end;
       end;
+    finally
+      if not FreeLibrary(MyDLL) then
+        OutputDebugString(PChar('Display DLL unload: ' + SysErrorMessage(GetLastError)));
+      MyDLL := 0;
     end;
-    FreeLibrary(MyDLL);
+  finally
+    inherited Destroy;
   end;
-  inherited;
+end;
+
+procedure TLCD_DLL.Flush;
+begin
+  if OK and Assigned(FlushProc) then
+  try
+    FlushProc;
+  except
+    on E: Exception do RecordFrameError('Flush: ' + E.Message);
+  end;
 end;
 
 procedure TLCD_DLL.PowerResume;
@@ -222,6 +217,7 @@ begin
       move(Data,Data1,8);
       CustomCharProc(Chr,Data1);
     except
+      on E: Exception do RecordFrameError('CustomChar: ' + E.Message);
     end;
   end;
 end;
@@ -232,6 +228,7 @@ begin
     try
       SetPositionProc(X,Y);
     except
+      on E: Exception do RecordFrameError('SetPosition: ' + E.Message);
     end;
   end;
 end;
@@ -300,7 +297,10 @@ begin
         7 : str[i] := Chr(CustomCharIndex[8]);
       end;
       if str[i] = #0 then
-        raise Exception.Create('There was an attempt to pass a null character to the display');
+      begin
+        RecordFrameError('Invalid null character in display driver mapping');
+        Exit;
+      end;
     end;
     // (Note) dll's should either handle 176, 158, 131, 132, 133, 134, 135, 136
     //        directly or return a CustomIndex
@@ -309,6 +309,7 @@ begin
       try
         WriteProc(pchar(Str));
       except
+        on E: Exception do RecordFrameError('Write: ' + E.Message);
       end;
     end;
   end;

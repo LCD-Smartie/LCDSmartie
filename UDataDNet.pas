@@ -23,7 +23,7 @@ type
 implementation
 
 uses
-  SysUtils,UConfig;
+  SysUtils,UConfig,UUtils;
 
 constructor TDNetDataThread.Create;
 begin
@@ -145,7 +145,22 @@ begin
   end;
 
   if bReplz then
+  try
+    if not FileExists(config.distLog) then
+      raise Exception.Create('Log file not found');
     UpdateDNetStats;
+  except
+    on E: Exception do
+    begin
+      fDataLock.Enter;
+      try
+        replline1 := CacheScreenException('[DNet: ' + E.Message + ']');
+        replline2 := replline1;
+      finally
+        fDataLock.Leave;
+      end;
+    end;
+  end;
 end;
 
 procedure TDNetDataThread.ResolveVariables(var Line : string);
@@ -154,8 +169,8 @@ begin
   begin
     fDataLock.Enter();
     try
-      line := StringReplace(line, '$DnetDone', replline2, [rfReplaceAll]);
-      line := StringReplace(line, '$DnetSpeed', replline1, [rfReplaceAll]);
+      line := StringReplace(line, '$DnetDone', RenderCachedScreenValue(replline2), [rfReplaceAll]);
+      line := StringReplace(line, '$DnetSpeed', RenderCachedScreenValue(replline1), [rfReplaceAll]);
     finally
       fDataLock.Leave();
     end;

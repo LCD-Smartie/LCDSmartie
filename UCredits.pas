@@ -61,22 +61,25 @@ type
     { Public declarations }
   end;
 
-procedure DoCreditsForm;
+procedure DoCreditsForm(Anchor: TCustomForm);
 
 implementation
 
-uses Windows, ShellApi;
+uses Windows, ShellApi, UConfig, UWindowPlacement;
 
 {$R *.lfm}
 
-procedure DoCreditsForm;
+procedure DoCreditsForm(Anchor: TCustomForm);
 var
   CreditsForm: TCreditsForm;
 begin
   CreditsForm := TCreditsForm.Create(nil);
-  with CreditsForm do begin
-    ShowModal;
-    Free;
+  try
+    RestoreWindowBounds(CreditsForm, Anchor, config.CreditsFormLeft, config.CreditsFormTop, 0, 0);
+    CreditsForm.ShowModal;
+    CaptureWindowPosition(CreditsForm, config.CreditsFormLeft, config.CreditsFormTop);
+  finally
+    CreditsForm.Free;
   end;
 end;
 

@@ -125,6 +125,7 @@ begin
               on E: Exception do
               begin
                 LegacySharedMem^.LibraryResult := e.Message;
+                LegacySharedMem^.LibraryID := -1;
                 setevent(hLegacyRecvEvent);
                 ConsoleWrite(E.Message);
               end;

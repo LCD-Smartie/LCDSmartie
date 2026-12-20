@@ -47,3 +47,10 @@ testdriver.dll - driver to reincorporate the "test driver" capability that was p
                  and line location commands, and allows you to remap as many characters
                  as you want to other characters.  Please see the website for more details.
 
+
+Optional shutdown drain for display DLL authors:
+  procedure DISPLAYDLL_Flush; stdcall;
+When exported, LCD Smartie calls this after sending the shutdown frame and again
+after the backlight command, before DISPLAYDLL_Done. Drain pending writes to the
+device and return promptly. Older drivers remain compatible and receive a short
+settling delay before close.

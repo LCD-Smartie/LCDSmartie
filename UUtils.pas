@@ -57,7 +57,16 @@ function stripspaces(FString: String): String;
 procedure RequiredParameters(uiArgs: Cardinal; uiMinArgs: Cardinal; uiMaxArgs: Cardinal = 0);
 function stripHtml(str: String): String;
 function PrintException(Ex: String): String;
-
+function CacheScreenException(const Ex: String): String;
+function RenderCachedScreenValue(const Value: String): String;
+function IsPluginDiagnostic(const Value: String): Boolean;
+function BeginScreenErrorEvaluation: Boolean;
+procedure EndScreenErrorEvaluation(var Value: String; KeepEscapes: Boolean = False);
+procedure RestoreScreenErrorLiterals(var Value: String);
+procedure SetPreviewExceptionOptions(Option: Integer; const Text: String);
+procedure ClearPreviewExceptionOptions;
+procedure BeginActionDiagnosticCapture;
+function EndActionDiagnosticCapture: String;
 
 implementation
 
@@ -161,7 +170,7 @@ var
   posParen, posFuncStart, posArgsStart, posArgsEnd, posComma, posComma2: Integer;
   posTemp: Integer;
   uiLevel: Cardinal;
-  iStrLen: Integer;
+  iStrLen, ArgIndex: Integer;
 begin
   Result := true;
   numArgs := 0;
@@ -184,18 +193,24 @@ begin
     // find end of function and cope with nested brackets
     posTemp := posArgsStart + 1;
     uiLevel := 1;
-    repeat
-      case (str[posTemp]) of
-      '(': Inc(uiLevel);
-      ')': Dec(uiLevel);
+    while (uiLevel > 0) and (posTemp <= iStrLen) do
+    begin
+      case str[posTemp] of
+        '(': Inc(uiLevel);
+        ')': Dec(uiLevel);
       end;
       Inc(posTemp);
-    until (uiLevel = 0) or (posTemp > iStrLen);
+    end;
 
-    if (uiLevel = 0) then
-      posArgsEnd := posTemp-1
-    else
-      posArgsEnd := iStrLen;
+    if uiLevel <> 0 then
+    begin
+      prefix := Copy(str, 1, posFuncStart - 1);
+      postfix := '';
+      for ArgIndex := Low(args) to High(args) do
+        args[ArgIndex] := '';
+      Exit(True);
+    end;
+    posArgsEnd := posTemp - 1;
 
     prefix := AnsiMidStr(str, 1, posFuncStart-1);
     postfix := AnsiMidStr(str, posArgsEnd + 1, iStrLen-posArgsEnd + 1);
@@ -496,17 +511,137 @@ begin
     raise Exception.Create('Too many parameters');
 end;
 
-function PrintException(Ex: String): String;
+const
+  CachedExceptionPrefix = #0 + 'LCDSmartieException:';
+  LiteralErrorDollar = #30 + 'LCDSmartieDollar' + #31;
+
+threadvar
+  ScreenErrorDepth: Integer;
+  PreviewExceptionOverride: Boolean;
+  PreviewExceptionOption: Integer;
+  PreviewExceptionText: String;
+  CaptureActionDiagnostic: Boolean;
+  ActionDiagnostic: String;
+
+function BeginScreenErrorEvaluation: Boolean;
 begin
-  case (config.ExceptionOption) of
-    1: result := config.ExceptionText;
-    2: result := ''
-    else
-      result := Ex;
+  Result := ScreenErrorDepth < 32;
+  if Result then Inc(ScreenErrorDepth);
+end;
+
+procedure RestoreScreenErrorLiterals(var Value: String);
+begin
+  Value := StringReplace(Value, LiteralErrorDollar, '$', [rfReplaceAll]);
+end;
+
+procedure EndScreenErrorEvaluation(var Value: String; KeepEscapes: Boolean);
+begin
+  Dec(ScreenErrorDepth);
+  if (ScreenErrorDepth = 0) and not KeepEscapes then RestoreScreenErrorLiterals(Value);
+end;
+
+procedure SetPreviewExceptionOptions(Option: Integer; const Text: String);
+begin
+  PreviewExceptionOption := Option;
+  PreviewExceptionText := Text;
+  PreviewExceptionOverride := True;
+end;
+
+procedure ClearPreviewExceptionOptions;
+begin
+  PreviewExceptionOverride := False;
+  PreviewExceptionText := '';
+end;
+
+procedure BeginActionDiagnosticCapture;
+begin
+  CaptureActionDiagnostic := True;
+  ActionDiagnostic := '';
+end;
+
+function EndActionDiagnosticCapture: String;
+begin
+  Result := ActionDiagnostic;
+  CaptureActionDiagnostic := False;
+  ActionDiagnostic := '';
+end;
+
+function CacheScreenException(const Ex: String): String;
+begin
+  Result := CachedExceptionPrefix + Ex;
+end;
+
+function RenderCachedScreenValue(const Value: String): String;
+begin
+  if Copy(Value, 1, Length(CachedExceptionPrefix)) = CachedExceptionPrefix then
+    Result := PrintException(Copy(Value, Length(CachedExceptionPrefix) + 1, MaxInt))
+  else
+    Result := Value;
+end;
+
+function IsPluginDiagnostic(const Value: String): Boolean;
+var
+  Text: String;
+begin
+  Text := LowerCase(Trim(Value));
+  Result := (Pos('[dll:', Text) = 1) or
+    (Pos('[exception:', Text) = 1) or
+    (Pos('[error:', Text) = 1) or
+    (Pos('[error]', Text) = 1) or
+    (Pos('exception:', Text) = 1) or
+    (Pos('error:', Text) = 1) or
+    (Text = 'error') or
+    (Text = 'exception') or
+    (Pos('plugin had exception:', Text) = 1) or
+    (Pos('wmpblog.dll exception:', Text) = 1) or
+    (Pos('theatertek.dll exception:', Text) = 1) or
+    (Pos('legacy plugin ', Text) = 1) or
+    ((Pos('id: ', Text) = 1) and (Pos(' legacy plugin ', Text) > 0) and
+      ((Pos(' had an exception ', Text) > 0) or (Pos(' not found', Text) > 0))) or
+    (Pos('loadlibrary failed', Text) = 1) or
+    (Pos('could not load library', Text) = 1) or
+    (Pos('could not load dll', Text) = 1) or
+    (Pos('failed to load library', Text) = 1) or
+    (Pos('failed to load dll', Text) = 1) or
+    (Pos('error loading library', Text) = 1) or
+    (Pos('error loading dll', Text) = 1) or
+    (Pos('missing library', Text) = 1) or
+    (Pos('missing dll', Text) = 1) or
+    (Text = 'library not found') or
+    (Text = 'dll not found') or
+    (Text = 'plugin not found') or
+    (Text = 'speedfan not running') or
+    (Text = '[bignum: invalid line number]') or
+    (Text = '[menu: missing =]');
+end;
+
+function PrintException(Ex: String): String;
+var
+  Option: Integer;
+  Replacement: String;
+begin
+  if CaptureActionDiagnostic and (ActionDiagnostic = '') then ActionDiagnostic := Ex;
+  if PreviewExceptionOverride then
+  begin
+    Option := PreviewExceptionOption;
+    Replacement := PreviewExceptionText;
+  end
+  else
+  begin
+    Option := config.ExceptionOption;
+    Replacement := config.ExceptionText;
   end;
+  case Option of
+    1: Result := Replacement;
+    2: Result := '';
+  else
+    Result := Ex;
+  end;
+  // Diagnostics and replacement text are literal, not executable LCD commands.
+  if ScreenErrorDepth > 0 then
+    Result := StringReplace(Result, '$', LiteralErrorDollar, [rfReplaceAll]);
 end;
 
 begin
   GetLocaleFormatSettings(LOCALE_SYSTEM_DEFAULT, localeFormat);
 end.
-

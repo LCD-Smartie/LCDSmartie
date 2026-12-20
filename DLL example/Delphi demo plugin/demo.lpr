@@ -1,228 +1,130 @@
+// ======================================================================
+// LCD SMARTIE PLUGIN EXAMPLE - API CONTRACT MAP
+// ======================================================================
+// [V1 REQUIRED] CONTRACT - the original plugin interface.
+// Implement at least ONE callable function numbered function1..function20.
+// Each individual number is your choice; function1 itself is not compulsory.
+// All callable functions take two strings and return a string.
+// [V1 OPTIONAL] Lifecycle, refresh interval, developer info and usage help.
+// [V2 OPTIONAL] SmartieDescribe adds structured function/parameter metadata.
+// V2 extends V1. Every numbered function in this file is callable via V1,
+// including the functions that demonstrate V2 choice/boolean parameters.
+//
+// V1-only plugin:
+// Export one or more numbered functions with the exact native ABI.
+// Omit SmartieDescribe and its export; keep the numbered exports you need.
+// Any of the V1 optional hooks may be omitted independently.
+// V1 + V2 plugin: keep the V1 contract and add SmartieDescribe if desired.
+// API V2 is a plugin capability, independent of the .NET runtime version.
+// ======================================================================
+//
 library demo;
-
-{$MODE Delphi}
-
-{ Important note about DLL memory management: ShareMem must be the
-  first unit in your library's USES clause AND your project's (select
-  Project-View Source) USES clause if your DLL exports any procedures or
-  functions that pass strings as parameters or function results. This
-  applies to all strings passed to and from your DLL--even those that
-  are nested in records and classes. ShareMem is the interface unit to
-  the BORLNDMM.DLL shared memory manager, which must be deployed along
-  with your DLL. To avoid using BORLNDMM.DLL, pass string information
-  using PChar or ShortString parameters. }
-
-uses
-  SysUtils,
-  Classes;
-
-// Smartie will call this when the plugin is 1st loaded
-// This function is optional
-Procedure SmartieInit; stdcall;
-begin
-end;
-
-// Smartie will call this just before the plugin is unloaded
-// This function is optional
-Procedure SmartieFini; stdcall;
-begin
-end;
-
-// Define the minimum interval that a screen should get fresh data from our
-// plugin.
-// The actual value used by Smartie will be the higher of this value and
-// of the 'dll check interval' setting
-// on the Misc tab.  [This function is optional, Smartie will assume
-// 300ms if it is not provided.]
-Function GetMinRefreshInterval: Integer; stdcall;
-begin
-	result := 300; // 300 ms
-end;
-
-Function function1(param1:pchar;param2:pchar):pchar; stdcall;
-// this one is a simple math funtion
-begin
-  try
-
-    result:=pchar(FloatToStr(StrToFloat(param1)+StrToFloat(param2)));
-
-  except
-    on E: Exception do
-      result := PChar('plugin had exception: ' + E.Message);
-  end;
-end;
-
-Function function2(param1:pchar;param2:pchar):pchar; stdcall;
-// this one is also a math funtion
-begin
-  try
-    result:=pchar(FloatToStr(StrToFloat(param1)-StrToFloat(param2)));
-  except
-    on E: Exception do
-      result := PChar('plugin had exception: ' + E.Message);
-  end;
-end;
-
-Function function3(param1:pchar;param2:pchar):pchar; stdcall;
-// this one is also a math funtion
-begin
-  try
-
-    result:=pchar(FloatToStr(StrToFloat(param1)*StrToFloat(param2)));
-
-  except
-    on E: Exception do
-      result := PChar('plugin had exception: ' + E.Message);
-  end;
-end;
-
-Function function4(param1:pchar;param2:pchar):pchar; stdcall;
-// this one is also a math funtion
-// note that i have to convert the strings to FLOAT instead of integer
-// to be able to do devide it
-begin
-  try
-
-    result:=pchar(FloatToSTr(round((StrTofloat(param1)/StrTofloat(param2))*100)/100));
-
-  except
-    on E: Exception do
-      result := PChar('plugin had exception: ' + E.Message);
-  end;
-end;
-
-Function function5(param1:pchar;param2:pchar):pchar; stdcall;
-// this one puts 2 strings together (VERY USEFULL ;) )
-begin
-  try
-
-    result := Pchar(StrPas(Param2) + StrPas(Param1));
-
-  except
-    on E: Exception do
-      result := PChar('plugin had exception: ' + E.Message);
-  end;
-end;
-
-Function function6(param1:pchar;param2:pchar):pchar; stdcall;
-// this one shows the current time
-begin
-  try
-
-    result:=pchar(TimeToStr(time));
-
-  except
-    on E: Exception do
-      result := PChar('plugin had exception: ' + E.Message);
-  end;
-end;
-
-Function function7(param1:pchar;param2:pchar):pchar; stdcall;
-// this one is my favorite ;)
-begin
-  try
-
-    result:=pchar('BasieP Ruled');
-
-  except
-    on E: Exception do
-      result := PChar('plugin had exception: ' + E.Message);
-  end;
-end;
-
-Function function8(param1:pchar;param2:pchar):pchar; stdcall;
-// finally a function that realy does do something
-// this is a '1337' converter. It converts normal text to numbers
-// and non-A-Z chars
+{$IFDEF FPC}{$mode delphi}{$ENDIF}
+uses SysUtils;
 var
-  regel:String;
-begin
-  try
-    regel:=param1;
-    regel:=StringReplace(regel,'a','4',[rfReplaceAll]);
-    regel:=StringReplace(regel,'b','8',[rfReplaceAll]);
-    regel:=StringReplace(regel,'e','3',[rfReplaceAll]);
-    regel:=StringReplace(regel,'i','1',[rfReplaceAll]);
-    regel:=StringReplace(regel,'l','|',[rfReplaceAll]);
-    regel:=StringReplace(regel,'m','|\/|',[rfReplaceAll]);
-    regel:=StringReplace(regel,'n','|\|',[rfReplaceAll]);
-    regel:=StringReplace(regel,'o','0',[rfReplaceAll]);
-    regel:=StringReplace(regel,'s','5',[rfReplaceAll]);
-    regel:=StringReplace(regel,'t','7',[rfReplaceAll]);
-    regel:=StringReplace(regel,'w','\/\/',[rfReplaceAll]);
-    regel:=StringReplace(regel,'v','\/',[rfReplaceAll]);
-    regel:=StringReplace(regel,'x','><',[rfReplaceAll]);
-    regel:=StringReplace(regel,'z','2',[rfReplaceAll]);
-    regel:=StringReplace(regel,'A','4',[rfReplaceAll]);
-    regel:=StringReplace(regel,'B','8',[rfReplaceAll]);
-    regel:=StringReplace(regel,'E','3',[rfReplaceAll]);
-    regel:=StringReplace(regel,'I','1',[rfReplaceAll]);
-    regel:=StringReplace(regel,'L','|',[rfReplaceAll]);
-    regel:=StringReplace(regel,'M','|\/|',[rfReplaceAll]);
-    regel:=StringReplace(regel,'N','|\|',[rfReplaceAll]);
-    regel:=StringReplace(regel,'O','0',[rfReplaceAll]);
-    regel:=StringReplace(regel,'S','5',[rfReplaceAll]);
-    regel:=StringReplace(regel,'T','7',[rfReplaceAll]);
-    regel:=StringReplace(regel,'W','\/\/',[rfReplaceAll]);
-    regel:=StringReplace(regel,'V','\/',[rfReplaceAll]);
-    regel:=StringReplace(regel,'X','><',[rfReplaceAll]);
-    regel:=StringReplace(regel,'Z','2',[rfReplaceAll]);
-    result:=pchar(regel);
+  Reply: AnsiString;
+  Calls: Integer;
 
-  except
-    on E: Exception do
-      result := PChar('plugin had exception: ' + E.Message);
-  end;
+function Answer(const S: AnsiString): PAnsiChar;
+begin
+  Reply := S;
+  Result := PAnsiChar(Reply);
+end;
+// V1 OPTIONAL HOOKS
+// The exported native functions use stdcall. Return a NUL-terminated
+// byte string held in durable storage and never free host-owned inputs.
+// The reply storage in this example is reused only after the host copies it.
+// [V1 OPTIONAL] SmartieInit - called once after the native plugin loads.
+procedure SmartieInit; stdcall;
+begin Calls := 0; end;
+// [V1 OPTIONAL] SmartieFini - release resources owned by the plugin.
+procedure SmartieFini; stdcall;
+begin Reply := ''; end;
+// [V1 OPTIONAL] GetMinRefreshInterval - milliseconds; default 300 if omitted.
+function GetMinRefreshInterval: Integer; stdcall;
+begin Result := 500; end;
+//
+// ================================================================
+// V1 CALLABLE FUNCTIONS - IMPLEMENT AT LEAST ONE
+// Each numbered example is independently optional; pick the IDs you need.
+// ================================================================
+// [V1 CALLABLE] Function 1: strings are passed by the host; return the joined text.
+function function1(A, B: PAnsiChar): PAnsiChar; stdcall;
+begin Result := Answer(AnsiString(A) + ' ' + AnsiString(B)); end;
+// [V1 CALLABLE] Function 2: validate invariant decimal inputs and return the sum or a diagnostic.
+function function2(A, B: PAnsiChar): PAnsiChar; stdcall;
+var X, Y: Double; F: TFormatSettings;
+begin
+  F := DefaultFormatSettings; F.DecimalSeparator := '.';
+  if TryStrToFloat(A, X, F) and TryStrToFloat(B, Y, F) then
+    Result := Answer(FloatToStr(X + Y, F))
+  else Result := Answer('[Exception: Expected two numbers]');
+end;
+// [V1 CALLABLE] Function 3: return a custom-character command for Smartie to interpret.
+function function3(A, B: PAnsiChar): PAnsiChar; stdcall;
+begin Result := Answer('$CustomChar(1,0,10,31,31,14,4,0,0)$Chr(0)'); end;
+// [V1 CALLABLE] Function 4: demonstrate state retained between calls until plugin shutdown.
+function function4(A, B: PAnsiChar): PAnsiChar; stdcall;
+begin Inc(Calls); Result := Answer(IntToStr(Calls)); end;
+// [V1 CALLABLE] Function 20: demonstrate sparse function numbering and runtime identification.
+function function20(A, B: PAnsiChar): PAnsiChar; stdcall;
+begin Result := Answer('Pascal native'); end;
+//
+// ================================================================
+// V1 OPTIONAL METADATA AND HELP
+// ================================================================
+// [V1 OPTIONAL] SmartieInfo - developer/version information, one field per line.
+function SmartieInfo: PAnsiChar; stdcall;
+begin Result := Answer('Developer: LCD Smartie examples'#10'Version: 1.0'); end;
+// [V1 OPTIONAL] SmartieDemo - help and ready-to-insert $dll commands.
+function SmartieDemo: PAnsiChar; stdcall;
+begin Result := Answer('$dll(demo,1,Hello,LCD)'#10'$dll(demo,2,12.5,7.5)'#10'$dll(demo,3,,)'#10'$dll(demo,4,,)'#10'$dll(demo,20,,)'); end;
+
+// ================================================================
+// V2 OPTIONAL CAPABILITY - STRUCTURED FUNCTION DESCRIPTIONS
+// ================================================================
+// [V2 OPTIONAL] SmartieDescribe - omit this whole method for V1-only.
+// Older Smartie versions ignore this method/export. No V2 field or
+// callback is required to load or call a plugin with the V1 contract.
+//
+// Required to use this optional V2 capability:
+//   Root: api (integer 2), functions (array of descriptions).
+//   Function: id (actual implemented number 1..20), parameters (array
+//   with zero, one or two objects in argument order). [] means no inputs.
+// V2 OPTIONAL (build 120+): function alias is a stable callable name.
+// It must begin with an ASCII letter, then use letters, digits or underscore
+// (1-48 characters). Names are case-insensitive and unique within this DLL.
+// Example: $dll(demo,echo,Hello,LCD)
+// Traditional form: $dll(demo,1,Hello,LCD)
+// Keep aliases stable across releases. Duplicate or invalid aliases are ignored;
+// numbered functions remain available. Omit alias to use only numeric calls.
+// Recommended optional fields: function name and description; parameter
+//   name, type, description and default. Defaults are strings.
+// Optional parameter fields: required (Boolean UI reminder), unit
+//   (display label), choices (array of string values for choice controls).
+// Type values: text, number, integer, boolean, choice; default type text.
+// Partial metadata is allowed; undisclosed functions still work via V1.
+// The word required in parameter metadata is a UI hint, not ABI enforcement.
+// Validate actual argument strings inside the numbered function, including
+// ranges and choices. Both old screens and expressions can bypass the UI.
+// Return metadata quickly and without side effects.
+// Return UTF-8 JSON in NUL-terminated storage that remains valid until copied.
+// For V1-only, also remove SmartieDescribe from the exports list below.
+function SmartieDescribe: PAnsiChar; stdcall;
+begin
+  Result := Answer(
+    '{"api":2,"functions":[' +
+    '{"id":1,"alias":"echo","name":"Echo","description":"Join two strings with a space.","parameters":[{"name":"First text","type":"text","description":"Text before the space.","default":"Hello","required":true},{"name":"Second text","type":"text","description":"Text after the space.","default":"LCD"}]},' +
+    '{"id":2,"alias":"add","name":"Add numbers","description":"Add two decimal numbers using a dot as decimal separator.","parameters":[{"name":"First number","type":"number","description":"First operand.","default":"12.5","required":true},{"name":"Second number","type":"number","description":"Second operand.","default":"7.5","required":true}]},' +
+    '{"id":3,"alias":"heart","name":"Heart character","description":"Return an inline LCD custom-character definition and display it.","parameters":[]},' +
+    '{"id":4,"alias":"counter","name":"Counter","description":"Return the number of times this function has been called since initialization.","parameters":[]},' +
+    '{"id":20,"alias":"runtime","name":"Runtime","description":"Return the language or managed runtime version.","parameters":[]}' +
+    ']}');
 end;
 
-Function function9(param1:pchar;param2:pchar):pchar; stdcall;
-// this one replaces the blocks( █ ) and the underscores ( _ ) from the bars
-// to custom chars (defined as the first char of param2 and the second char)
-var
-  regel:String;
-begin
-  try
-
-    regel:=param1;
-    regel:=StringReplace(regel,chr(255),param2[0],[rfReplaceAll]);
-    regel:=StringReplace(regel,'_',param2[1],[rfReplaceAll]);
-    result:=pchar(regel);
-
-  except
-    on E: Exception do
-      result := PChar('plugin had exception: ' + E.Message);
-  end;
-end;
-
-Function function10(param1:pchar;param2:pchar):pchar; stdcall;
-//     -= The End. =-     \\
-begin
-  try
-
-    result:=pchar(IntToStr(Round((StrToFloat(param1)*1.8)+32)));
-
-  except
-    on E: Exception do
-      result := PChar('plugin had exception: ' + E.Message);
-  end;
-end;
-
-
-// don't forget to export the funtions, else nothing works :)
 exports
-  function1,
-  function2,
-  function3,
-  function4,
-  function5,
-  function6,
-  function7,
-  function8,
-  function9,
-  function10,
-  SmartieInit,
-  SmartieFini,
-  GetMinRefreshInterval;
+  SmartieDescribe, // [V2 OPTIONAL] Remove this entry for a V1-only DLL.
+  SmartieInit, SmartieFini, GetMinRefreshInterval, SmartieInfo, SmartieDemo, // [V1 OPTIONAL]
+  function1, function2, function3, function4, function20; // [V1 CALLABLE] At least one.
 begin
 end.
-

@@ -5,7 +5,7 @@ library AndroidServer;
 {.$R *.res}
 
 uses
-  IniFiles,Windows,SysUtils,SyncObjs,Math, IdContext, IdBaseComponent, IdComponent, IdCustomTCPServer,
+  IniFiles,Windows,SysUtils,SyncObjs,Math,Classes, IdContext, IdBaseComponent, IdComponent, IdCustomTCPServer,
   IdTCPServer, IdGlobal;
 
 (*
@@ -18,10 +18,10 @@ uses
 
 const
   DLLProjectName = 'Android Display DLL';
-  Version = 'v1.0';
+  Version = 'v1.1';
   MaxConnections = 10;
   MaxWidth = 100;
-  MaxHeight = 8;
+  MaxHeight = 32;
 
 type
    TAndroidServer = class(Tobject)
@@ -49,8 +49,9 @@ var
   ConnectionContexts: Array[1..MaxConnections] of TConnectionContext;
   CustomChars: TCustomChars;
   SzX,SzY: byte;
-  //CurrentX: byte;
+  CurrentX: byte;
   CurrentY: byte;
+  InitError: String;
   FrameBuffer : array[1..MaxWidth*MaxHeight] of byte;
 /////////////////////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////////////////////
@@ -86,11 +87,10 @@ begin
         end;
 
         // send the current frame buffer
-        j := 1;
         for i := 1 to szY do
         begin
           ConnectionContexts[loop].Context.Connection.IOHandler.Write(Chr($FE)+'G'+Chr(1)+Chr(i));
-          for j := j to j + SzX do
+          for j := (i - 1) * SzX + 1 to i * SzX do
             ConnectionContexts[loop].Context.Connection.IOHandler.Write(FrameBuffer[j]);
         end;
         Break;
@@ -125,39 +125,57 @@ end;
 
 procedure TAndroidServer.InitDisplay(SizeX: byte; SizeY: byte);
 begin
-  // save the size for display re-inits
+  if (SizeX = 0) or (SizeX > MaxWidth) or (SizeY = 0) or (SizeY > MaxHeight) then
+    raise Exception.Create('Invalid LCD size');
   SzX := SizeX;
   SzY := SizeY;
-  try
-    IdTCPServer1 := TIdTCPServer.Create();
-    IdTCPServer1.DefaultPort := 0;
-    IdTCPServer1.OnConnect := IdTCPServer1Connect;
-    IdTCPServer1.OnExecute := IdTCPServer1Execute;
-    IdTCPServer1.OnDisconnect := IdTCPServer1Disconnect;
-    IdTCPServer1.OnException := IdTCPServer1Exception;
-    IdTCPServer1.Bindings.Add.IP   := '0.0.0.0';
-    IdTCPServer1.Bindings.Add.Port := 6000;
-    IdTCPServer1.Active := True;
-  except
+  CurrentX := 1;
+  CurrentY := 1;
+  FillChar(FrameBuffer, SizeOf(FrameBuffer), Ord(' '));
+  IdTCPServer1 := TIdTCPServer.Create;
+  IdTCPServer1.DefaultPort := 6000;
+  IdTCPServer1.OnConnect := IdTCPServer1Connect;
+  IdTCPServer1.OnExecute := IdTCPServer1Execute;
+  IdTCPServer1.OnDisconnect := IdTCPServer1Disconnect;
+  IdTCPServer1.OnException := IdTCPServer1Exception;
+  with IdTCPServer1.Bindings.Add do
+  begin
+    IP := '0.0.0.0';
+    Port := 6000;
   end;
+  IdTCPServer1.Active := True;
 end;
 
-procedure DISPLAYDLL_Write(Str : pchar); stdcall;
-// write string
+procedure DISPLAYDLL_Write(Str: PChar); stdcall;
 var
-  loop : integer;
-  S: string;
+  Loop, Count: Integer;
+  S: String;
+  ContextList: TList;
+  Context: TIdContext;
 begin
   S := Str;
-  if Str = '' then
-    Exit;
-  Move(S[1], FrameBuffer[1+(CurrentY-1)*szX], szX);
+  if (S = '') or not Assigned(IdTCPServer1) then Exit;
+  if (CurrentY >= 1) and (CurrentY <= SzY) and
+     (CurrentX >= 1) and (CurrentX <= SzX) then
+  begin
+    Count := Min(Length(S), SzX - CurrentX + 1);
+    Move(S[1], FrameBuffer[CurrentX + (CurrentY - 1) * SzX], Count);
+    Inc(CurrentX, Count);
+  end;
+  ContextList := IdTCPServer1.Contexts.LockList;
   try
-    for loop := 1 to MaxConnections do
-      if assigned(ConnectionContexts[loop].Context) then
-        if ConnectionContexts[loop].Context.Connection.Connected then
-          ConnectionContexts[loop].Context.Connection.IOHandler.Write(Str);
-  except
+    for Loop := 1 to MaxConnections do
+    begin
+      Context := ConnectionContexts[Loop].Context;
+      if Assigned(Context) and (ContextList.IndexOf(Context) >= 0) then
+      try
+        Context.Connection.IOHandler.Write(S);
+      except
+        // Another connected display can still receive this row.
+      end;
+    end;
+  finally
+    IdTCPServer1.Contexts.UnlockList;
   end;
 end;
 
@@ -165,7 +183,7 @@ procedure DISPLAYDLL_SetPosition(X, Y: byte); stdcall;
 var
   loop: integer;
 begin
-  //CurrentX := X;
+  CurrentX := X;
   CurrentY := Y;
   try
     for loop := 1 to MaxConnections do
@@ -224,29 +242,62 @@ begin
   end;
 end;
 
-function DISPLAYDLL_Init(SizeX,SizeY : byte; StartupParameters : pchar; OK : pboolean) : pchar; stdcall;
+function DISPLAYDLL_Init(SizeX, SizeY: byte; StartupParameters: PChar; OK: pboolean): PChar; stdcall;
 begin
-  OK^ := true;
-  Result := PChar(DLLProjectName + ' ' + Version + #0);
+  OK^ := False;
   try
+    AndroidServer := TAndroidServer.Create;
     AndroidServer.InitDisplay(SizeX, SizeY);
+    OK^ := True;
+    Result := PChar(DLLProjectName + ' ' + Version + #0);
   except
+    on E: Exception do
+    begin
+      InitError := E.Message;
+      FreeAndNil(IdTCPServer1);
+      FreeAndNil(AndroidServer);
+      Result := PChar(InitError);
+    end;
   end;
 end;
 
-procedure DISPLAYDLL_Done(); stdcall;
+procedure DISPLAYDLL_Flush; stdcall;
 var
-  loop: Byte;
+  Loop: Integer;
+  ContextList: TList;
+  Context: TIdContext;
 begin
+  if not Assigned(IdTCPServer1) then Exit;
+  ContextList := IdTCPServer1.Contexts.LockList;
   try
-    for loop := 1 to MaxConnections do
-    if assigned(ConnectionContexts[loop].Context) then
-      if ConnectionContexts[loop].Context.Connection.Connected then
-        ConnectionContexts[loop].Context.Connection.Disconnect();
-
-    IdTCPServer1.Active:=false; // or we get exception
-  except
+    for Loop := 1 to MaxConnections do
+    begin
+      Context := ConnectionContexts[Loop].Context;
+      if Assigned(Context) and (ContextList.IndexOf(Context) >= 0) then
+      try
+        if Context.Connection.IOHandler.WriteBufferingActive then
+          Context.Connection.IOHandler.WriteBufferFlush;
+      except
+        // A disconnected client must not prevent flushing other clients.
+      end;
+    end;
+  finally
+    IdTCPServer1.Contexts.UnlockList;
   end;
+end;
+
+procedure DISPLAYDLL_Done; stdcall;
+begin
+  if Assigned(IdTCPServer1) then
+  begin
+    try
+      DISPLAYDLL_Flush;
+      IdTCPServer1.Active := False;
+    finally
+      FreeAndNil(IdTCPServer1);
+    end;
+  end;
+  FreeAndNil(AndroidServer);
 end;
 
 function DISPLAYDLL_DefaultParameters : pchar; stdcall;
@@ -273,6 +324,7 @@ exports
   DISPLAYDLL_DefaultParameters,
   DISPLAYDLL_Usage,
   DISPLAYDLL_DriverName,
+  DISPLAYDLL_Flush,
   DISPLAYDLL_Done,
   DISPLAYDLL_Init;
 begin

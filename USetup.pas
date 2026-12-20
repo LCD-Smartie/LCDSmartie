@@ -29,15 +29,53 @@ uses
   Dialogs, Grids, StdCtrls, Controls, Spin, Buttons, ComCtrls, Classes,
   Forms, ExtCtrls, FileCtrl,
   ExtDlgs, CheckLst, Menus, SpinEx, RTTICtrls, Process, FileUtil,
-  Windows, Types, UConfig, UEditLine, LazFileUtils, Clipbrd, UxTheme;
+  Windows, Types, LMessages, UConfig, UActionRules, ULCDPreview, UEditLine, LazFileUtils, Clipbrd, UxTheme, Graphics, UPerfCounters, UPluginCatalog, UPluginDescription;
 
 const
   NoVariable = 'Variable:';
-  PERF_DETAIL_WIZARD = $400;
-  PDH_MORE_DATA  = $FFFFFFFF800007D2;
+  ActionVariableColumn = 1;
+  ActionLiveColumn = 2;
+  ActionOperatorColumn = 3;
+  ActionTargetColumn = 4;
+  ActionModeColumn = 5;
+  ActionStateColumn = 6;
+  ActionCommandColumn = 7;
+  ActionEnabledColumn = 8;
 
 { TSetupForm }
 type
+  TGlyphPixelEditor = class(TCustomControl)
+  private
+    FGlyph: TCustomArray;
+    FPreviousGlyph: TCustomArray;
+    FHasPrevious: Boolean;
+    FDrawing, FPaintPixel: Boolean;
+    FColumn, FRow: Integer;
+    FOnGlyphChange: TNotifyEvent;
+    procedure SetGlyph(const Value: TCustomArray);
+    procedure PaintPixel(Column, Row: Integer);
+    procedure GlyphChanged;
+    procedure WMGetDlgCode(var Message: TLMNoParams); message LM_GETDLGCODE;
+  protected
+    procedure Paint; override;
+    procedure MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Integer); override;
+    procedure MouseMove(Shift: TShiftState; X, Y: Integer); override;
+    procedure MouseUp(Button: TMouseButton; Shift: TShiftState; X, Y: Integer); override;
+    procedure KeyDown(var Key: Word; Shift: TShiftState); override;
+    procedure DoEnter; override;
+    procedure DoExit; override;
+  public
+    procedure LoadGlyph(const Value: TCustomArray; KeepUndo: Boolean = False);
+    procedure UndoRedo;
+    property Glyph: TCustomArray read FGlyph write SetGlyph;
+    property HasPrevious: Boolean read FHasPrevious;
+    property OnGlyphChange: TNotifyEvent read FOnGlyphChange write FOnGlyphChange;
+  end;
+
+  TGlyphDestination = (gdSaved, gdGlobal, gdScreen);
+  TLineOverflow = (loScroll, loSteady, loContinue);
+  TLineAlignment = (laLeft, laCenter);
+
   TProcessEntry = record
     WindowTitle: string;
     Pid: integer;
@@ -54,6 +92,8 @@ type
     ActionAddButton: TButton;
     ActionDeleteButton: TButton;
     ActionsStringGrid: TStringGrid;
+    RunActionsWhileOpen: TCheckBox;
+    ActionMonitorNote, ActionDetailsLabel: TLabel;
     ActionsTabSheet: TTabSheet;
     ActionsTimerSpinEdit: TSpinEdit;
     AppendConfigNameCheckBox: TCheckBox;
@@ -68,6 +108,7 @@ type
     BoincServerIndexComboBox: TComboBox;
     AddRSSButton: TButton;
     ActionLogButton: TButton;
+    ActionMoveUpButton, ActionMoveDownButton: TButton;
     BrightnessTrackBar: TTrackBar;
     Button1: TButton;
     CChar1SpeedButton: TSpeedButton;
@@ -82,8 +123,11 @@ type
     EnableSnappingCheckBox: TCheckBox;
     DistributedNetBrowseButton: TSpeedButton;
     DistributedNetLogfileEdit: TEdit;
-    GroupBox15: TGroupBox;
+    GroupBox15, PlaybackGroup, ScreenToolsGroup, LineExchangeGroup: TGroupBox;
     GroupBox16: TGroupBox;
+    LCDOutputGroup, WindowBehaviorGroup, RemoteListenerGroup, RemoteSecurityGroup,
+    RemoteNoticeGroup, InfoStatusGroup: TGroupBox;
+    ShutdownHelpLabel, LCDCustomSizeHint, LCDRowsLabel, LCDColumnsLabel, LCDLimitsLabel: TLabel;
     Label18: TLabel;
     Label34: TLabel;
     ActionNewMenuItem: TMenuItem;
@@ -97,27 +141,27 @@ type
     Label81: TLabel;
     Label82: TLabel;
     Label83: TLabel;
-    Line1ClearButton: TSpeedButton;
-    Line2ClearButton: TSpeedButton;
-    Line3ClearButton: TSpeedButton;
-    Line4ClearButton: TSpeedButton;
-    Line5ClearButton: TSpeedButton;
-    Line6ClearButton: TSpeedButton;
-    Line7ClearButton: TSpeedButton;
-    Line8ClearButton: TSpeedButton;
+
+
+
+
+
+
+
+
     HideScreenNoTextMenuItem: TMenuItem;
     HideScreensWithTextMenuItem: TMenuItem;
     HideNotEnabledMenuItem: TMenuItem;
     HideEnabledMenuItem: TMenuItem;
     MenuItem1: TMenuItem;
-    MoveLine1MenuItem: TMenuItem;
-    MoveLine2MenuItem: TMenuItem;
-    MoveLine3MenuItem: TMenuItem;
-    MoveLine4MenuItem: TMenuItem;
-    MoveLine5MenuItem: TMenuItem;
-    MoveLine6MenuItem: TMenuItem;
-    MoveLine7MenuItem: TMenuItem;
-    MoveLine8MenuItem: TMenuItem;
+
+
+
+
+
+
+
+
     MoveLinePopupMenu: TPopupMenu;
     ExceptOpt0RadioButton: TRadioButton;
     ExceptOpt1RadioButton: TRadioButton;
@@ -132,14 +176,6 @@ type
     PluginTypeLabel: TLabel;
     OneBySixteenLCDFixupCheckBox: TCheckBox;
     GroupBox1: TGroupBox;
-    CenterLine1CheckBox: TCheckBox;
-    CenterLine2CheckBox: TCheckBox;
-    CenterLine3CheckBox: TCheckBox;
-    CenterLine4CheckBox: TCheckBox;
-    CenterLine5CheckBox: TCheckBox;
-    CenterLine6CheckBox: TCheckBox;
-    CenterLine7CheckBox: TCheckBox;
-    CenterLine8CheckBox: TCheckBox;
     ComPortsButton: TButton;
     ContrastTrackBar: TTrackBar;
     Label78: TLabel;
@@ -160,15 +196,6 @@ type
     ShowRssCheckBox: TCheckBox;
     ColorSchemeComboBox: TComboBox;
     LeftTabsPositionComboBox: TComboBox;
-    ContinueLine1CheckBox: TCheckBox;
-    ContinueLine2CheckBox: TCheckBox;
-    ContinueLine3CheckBox: TCheckBox;
-    ContinueLine4CheckBox: TCheckBox;
-    ContinueLine5CheckBox: TCheckBox;
-    ContinueLine6CheckBox: TCheckBox;
-    ContinueLine7CheckBox: TCheckBox;
-    ContinueLine8CheckBox: TCheckBox;
-    ContinueNextLineGroupBox: TGroupBox;
     CopyToScreenButton: TButton;
     CopyToScreenSpinEdit: TSpinEdit;
     CustomCharsSizeEdit: TSpinEdit;
@@ -177,24 +204,13 @@ type
     DisplayPluginList: TComboBox;
     DisplayPluginsLabel: TLabel;
     DLLCheckIntervalSpinEdit: TSpinEdit;
-    DontScrollGroupBox: TGroupBox;
-    DontScrollLine1CheckBox: TCheckBox;
-    DontScrollLine2CheckBox: TCheckBox;
-    DontScrollLine3CheckBox: TCheckBox;
-    DontScrollLine4CheckBox: TCheckBox;
-    DontScrollLine5CheckBox: TCheckBox;
-    DontScrollLine6CheckBox: TCheckBox;
-    DontScrollLine7CheckBox: TCheckBox;
-    DontScrollLine8CheckBox: TCheckBox;
     EmulateLCDCheckbox: TCheckBox;
+    DoubleMainWindowCheckBox: TCheckBox;
     ExportLinesButton: TButton;
-    GroupBox11: TGroupBox;
-    GroupBox12: TGroupBox;
     GroupBox13: TGroupBox;
     GroupBox14: TGroupBox;
     GroupBox4: TGroupBox;
     GroupBox5: TGroupBox;
-    GroupBox9: TGroupBox;
     IconSelectComboBox: TComboBox;
     IDLabel: TLabel;
     ImportLinesButton: TButton;
@@ -202,10 +218,7 @@ type
     Label10: TLabel;
     Label14: TLabel;
     Label3: TLabel;
-    Label4: TLabel;
-    Label44: TLabel;
     Label45: TLabel;
-    Label51: TLabel;
     Label58: TLabel;
     Label59: TLabel;
     Label6: TLabel;
@@ -222,22 +235,22 @@ type
     ActionsExportImportPoup: TPopupMenu;
     Label9: TLabel;
     LCDSizeComboBox: TComboBox;
-    Line1EditButton: TSpeedButton;
-    Line1MemoEdit: TEdit;
-    Line2EditButton: TSpeedButton;
-    Line2MemoEdit: TEdit;
-    Line3EditButton: TSpeedButton;
-    Line3MemoEdit: TEdit;
-    Line4EditButton: TSpeedButton;
-    Line4MemoEdit: TEdit;
-    Line5EditButton: TSpeedButton;
-    Line5MemoEdit: TEdit;
-    Line6EditButton: TSpeedButton;
-    Line6MemoEdit: TEdit;
-    Line7EditButton: TSpeedButton;
-    Line7MemoEdit: TEdit;
-    Line8EditButton: TSpeedButton;
-    Line8MemoEdit: TEdit;
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
     MoveToScreenButton: TButton;
     MoveToScreenSpinEdit: TSpinEdit;
     ParametersEdit: TEdit;
@@ -281,7 +294,10 @@ type
     TrayIconPreview32: TImage;
     UnHidePluginMenuItem: TMenuItem;
     ShowHiddenPluginsMenuItem: TMenuItem;
+    ShowSupportingLibrariesMenuItem: TMenuItem;
     PluginsListBoxPopupMenu: TPopupMenu;
+    PluginDiagnosticsButton: TButton;
+    RestartPluginMenuItem, DirectPluginMenuItem, PluginDiagnosticsMenuItem: TMenuItem;
     UpdateRSSButton: TButton;
     DeleteRSSButton: TButton;
     RSSNameEdit: TEdit;
@@ -293,43 +309,31 @@ type
     PluginDeveloperLabel: TLabel;
     PluginDemoListBox: TListBox;
     ScrollBox2: TScrollBox;
-    ShutdownEdit1: TMemo;
-    ShutdownEdit2: TMemo;
-    ShutdownEdit3: TMemo;
-    ShutdownEdit4: TMemo;
-    ShutdownEdit5: TMemo;
-    ShutdownEdit6: TMemo;
-    ShutdownEdit7: TMemo;
-    ShutdownEdit8: TMemo;
+
+
+
+
+
+
+
+
     Splitter1: TSplitter;
-    Line1UpDown: TUpDown;
-    Line2UpDown: TUpDown;
-    Line3UpDown: TUpDown;
-    Line4UpDown: TUpDown;
-    Line5UpDown: TUpDown;
-    Line6UpDown: TUpDown;
-    Line7UpDown: TUpDown;
-    Line8UpDown: TUpDown;
+
+
+
+
+
+
+
+
     UsageLabel: TLabel;
     WebProxyPortEdit: TEdit;
     WebProxyServerEdit: TEdit;
     WindowsVersionLabel: TLabel;
-    pdhRefreshButton: TButton;
-    Button2: TButton;
     GroupBox6: TGroupBox;
-    Label64: TLabel;
-    Label65: TLabel;
-    Label66: TLabel;
-    Label67: TLabel;
-    Label68: TLabel;
     Label69: TLabel;
     Label70: TLabel;
     RunTimeLabel: TLabel;
-    ScalingComboBox: TComboBox;
-    CountersComboBox: TComboBox;
-    InstancesComboBox: TComboBox;
-    FormatComboBox: TComboBox;
-    PerfSettingsIndexComboBox: TComboBox;
     PerfCountersListBox: TListBox;
     PerfTabSheet: TTabSheet;
     InfoTimer: TTimer;
@@ -437,11 +441,21 @@ type
     MiscTabSheet: TTabSheet;
     MyTabSheet: TTabSheet;
     NetworkStatsAdapterListButton: TButton;
+    NetworkAdapterNumberSpin: TSpinEdit;
+    NetworkAddressNumberSpin: TSpinEdit;
+    NetworkAddressNumberLabel: TLabel;
+    NetworkAdapterNumberLabel: TLabel;
     NetworkStatsListBox: TListBox;
     NetworkStatsTabSheet: TTabSheet;
     NoAutoStart: TRadioButton;
     OpenDialog3: TOpenDialog;
     Panel2: TPanel;
+    GlyphDestinationCombo, GlyphSlotCombo: TComboBox;
+    GlyphSaveButton, GlyphUndoButton, GlyphAssignButton, GlyphMirrorButton: TButton;
+    GlyphClearSlotButton: TButton;
+    GlyphEditorScroll: TScrollBox;
+    GlyphTargetLabel, DestinationLabel: TLabel;
+    ScreenGlyphEditButton, ScreenGlyphInsertButton: TButton;
     PluginListBox: TFileListBox;
     PluginsTabSheet: TTabSheet;
     QStatLabel: TLabel;
@@ -483,7 +497,6 @@ type
     procedure Button1Click(Sender: TObject);
     procedure CustomCharClearButtonClick(Sender: TObject);
     procedure CustomCharCreateButtonClick(Sender: TObject);
-    procedure CustomCharGridMirrorSpeedButtonClick(Sender: TObject);
     procedure CustomCharInvertButtonClick(Sender: TObject);
     procedure CustomCharUseButtonClick(Sender: TObject);
     procedure ExportClipboardClick(Sender: TObject);
@@ -503,7 +516,6 @@ type
     procedure ImportLinesButtonClick(Sender: TObject);
     procedure ImportLinesClipboardMenuItemClick(Sender: TObject);
     procedure ExportLinesClipboardMenuitemClick(Sender: TObject);
-    procedure Button2Click(Sender: TObject);
     procedure DeleteRSSButtonClick(Sender: TObject);
     procedure DuplicateActionButtonClick(Sender: TObject);
     procedure FormChangeBounds(Sender: TObject);
@@ -517,9 +529,6 @@ type
     procedure MenuItem1Click(Sender: TObject);
     procedure MoveLineMenuItemClick(Sender: TObject);
     procedure OpenPluginFolderButtonClick(Sender: TObject);
-    procedure pdhRefreshButtonClick(Sender: TObject);
-    procedure PerfCountersListBoxClick(Sender: TObject);
-    procedure PerfSettingsIndexComboBoxChange(Sender: TObject);
     procedure PluginDemoListBoxClick(Sender: TObject);
     procedure ListBoxKeyUp(Sender: TObject; var Key: Word;
       Shift: TShiftState);
@@ -528,6 +537,7 @@ type
     procedure PluginListBoxMouseDown(Sender: TObject; Button: TMouseButton;
       Shift: TShiftState; X, Y: Integer);
     procedure ShowHiddenPluginsMenuItemClick(Sender: TObject);
+    procedure ShowSupportingLibrariesClick(Sender: TObject);
     procedure ShowTabsCheckBoxClick(Sender: TObject);
     procedure SkinSelectComboBoxChange(Sender: TObject);
     procedure SkinSelectComboBoxGetItems(Sender: TObject);
@@ -544,6 +554,7 @@ type
     procedure ActionsStringGridSelectEditor(Sender: TObject;
       aCol, aRow: integer; var Editor: TWinControl);
     procedure ActionsStringGridSelection(Sender: TObject; aCol, aRow: integer);
+    procedure ActionsStringGridPrepareCanvas(Sender: TObject; aCol, aRow: Integer; aState: TGridDrawState);
     procedure BitBtn4Click(Sender: TObject);
     procedure BoincPasswordEditChange(Sender: TObject);
     procedure BoincServerEditChange(Sender: TObject);
@@ -585,7 +596,8 @@ type
     procedure BOINCListBoxClick(Sender: TObject);
     procedure DistributedNetBrowseButtonClick(Sender: TObject);
     procedure EmailAccountComboBoxChange(Sender: TObject);
-    procedure ContinueLineCheckBoxClick(Sender: TObject);
+    procedure LineOverflowClick(Sender: TObject);
+    procedure LineAlignmentClick(Sender: TObject);
     procedure WinampLocationBrowseButtonClick(Sender: TObject);
     procedure GamestatsListBoxClick(Sender: TObject);
     procedure LineEditEnter(Sender: TObject);
@@ -598,6 +610,9 @@ type
     procedure MainPageControlChange(Sender: TObject);
     procedure ActionAddButtonClick(Sender: TObject);
     procedure ActionDeleteButtonClick(Sender: TObject);
+    procedure ActionMoveUpButtonClick(Sender: TObject);
+    procedure ActionMoveDownButtonClick(Sender: TObject);
+    procedure ActionsStringGridRowMoved(Sender: TObject; IsColumn: Boolean; FromIndex, ToIndex: Integer);
     procedure ButtonsListBoxClick(Sender: TObject);
     procedure StickyCheckboxClick(Sender: TObject);
     procedure ColorSchemeComboBoxChange(Sender: TObject);
@@ -606,10 +621,25 @@ type
     procedure BrightnessTrackBarChange(Sender: TObject);
     procedure Btn_PluginRefreshClick(Sender: TObject);
     procedure PluginListBoxClick(Sender: TObject);
+    procedure PluginDiagnosticsClick(Sender: TObject);
+    procedure RestartPluginClick(Sender: TObject);
+    procedure DirectPluginClick(Sender: TObject);
     procedure ShutdownEditEnter(Sender: TObject);
     procedure DrawPreviewIcons(const sIconFileName: string);
     procedure LineEditClick(Sender: TObject);
     procedure CCharEditGridChange(Sender: TObject);
+    procedure GlyphSaveClick(Sender: TObject);
+    procedure GlyphUndoClick(Sender: TObject);
+    procedure GlyphMirrorClick(Sender: TObject);
+    procedure GlyphAssignClick(Sender: TObject);
+    procedure ScreenGlyphEditClick(Sender: TObject);
+    procedure ScreenGlyphInsertClick(Sender: TObject);
+    procedure GlobalGlyphClick(Sender: TObject);
+    procedure GlyphClearSlotClick(Sender: TObject);
+    procedure GlyphDestinationChange(Sender: TObject);
+    procedure GlyphSlotChange(Sender: TObject);
+    procedure GlyphDragOver(Sender, Source: TObject; X, Y: Integer; State: TDragState; var Accept: Boolean);
+    procedure GlyphDragDrop(Sender, Source: TObject; X, Y: Integer);
     procedure NetworkStatsAdapterListButtonClick(Sender: TObject);
     procedure CopyToScreenButtonClick(Sender: TObject);
     procedure MoveToScreenButtonClick(Sender: TObject);
@@ -627,41 +657,162 @@ type
       Rect: TRect; State: TOwnerDrawState);
     procedure OncolButton1ColorChanged(Sender: TObject);
   private
-    CustomCharCheckBoxes: Array[0..40] of TCheckBox;
-    SavedCustomCharButtons: Array[0..32] of TSpeedButton;
+    PixelEditor: TGlyphPixelEditor;
+    SavedCustomCharButtons: array[0..MaxSavedCustoms - 1] of TSpeedButton;
+    GlobalGlyphButtons: array[1..8] of TSpeedButton;
+    SelectedScreenGlyph: Integer;
     FormEditArray: Array [1..MaxLines] of TFormEdit;
     LineEditArray: Array[1..MaxLines] of TEdit;
+    RowNumbers, ShutdownNumbers: array[1..MaxLines] of TLabel;
+    WorkspacePanel, EditorPane, RowPanel, LineHeader: TPanel;
+    LineViewport, PreviewScroll: TScrollBox;
+    MotionHeader, ContinueHeader, AlignHeader: TLabel;
+    PreviewSplitter: TPanel;
+    SplitterDragging: Boolean;
+    SplitterDragStartY, SplitterStartHeight: Integer;
+    PreviewZoom: TComboBox;
+    PreviewPreferredHeight, PreviewColumns, PreviewRows: Integer;
     LineEditButtonArray: Array[1..MaxLines] of TSpeedButton;
     LineClearButtonArray: Array[1..MaxLines] of TSpeedButton;
     LineUpDownArray: Array[1..MaxLines] of TUpDown;
     MoveLinePopupItems: Array[1..MaxLines] of TMenuItem;
-    ContinueLineCheckBoxArray: Array[1..MaxLines] of TCheckBox;
-    DontScrollLineCheckBoxArray: Array[1..MaxLines] of TCheckBox;
-    CenterLineCheckBoxArray: Array[1..MaxLines] of TCheckBox;
+    OverflowButtons: array[1..MaxLines, TLineOverflow] of TSpeedButton;
+    AlignmentButtons: array[1..MaxLines, TLineAlignment] of TSpeedButton;
+    ContinuedLineLabel: array[1..MaxLines] of TLabel;
+    OverflowMode: array[1..MaxLines] of TLineOverflow;
+    AlignmentMode: array[1..MaxLines] of TLineAlignment;
     ShutdownEditArray: Array[1..MaxLines] of TMemo;
     CCharSpeedButtonArray: Array[1..8] of TSpeedButton;
     DLLPath: string;
+    DraftDriverParameters: TStringList;
+    EditingDriverName: String;
+    LoadingDrivers: Boolean;
+    ActionMonitor: TActionEvaluations;
     setupbutton: integer;
+    LastScreenLine: Integer;
     shdownmessagebutton: integer;
     CurrentlyShownEmailAccount: integer;
     CurrentScreen: integer;
     DetectedOS: string;
     ShowHiddenPlugins: boolean;
-    MirrorCustomArray: TCustomArray;
-    LineCount: integer;
+    FHiddenPlugins, FPluginKinds: TStringList;
+    FHiddenLibraryCount: Integer;
+    PluginSearchEdit: TEdit;
+    PluginV1Filter, PluginV2Filter: TCheckBox;
+    PluginStatusLabel, PluginMetadataLabel, PluginSearchLabel, PluginExamplesLabel: TLabel;
+    PluginStatusTimer: TTimer;
+    FPluginLoading: Boolean;
+    FPluginFunctionCount: Integer;
+    FPluginDefaultFunction: String;
+    FPluginMetadataName: String;
+    FPluginDescriptions: TPluginFunctionDescriptions;
+    PluginV2Panel: TPanel;
+    PluginFunctionLabel, PluginFunctionDescription, PluginArgumentNotice: TLabel;
+    PluginFunctionCombo: TComboBox;
+    PluginAliasCheck: TCheckBox;
+    PluginParameterLabels: array[0..1] of TLabel;
+    PluginParameterEdits: array[0..1] of TEdit;
+    PluginParameterChoices: array[0..1] of TComboBox;
+    LineCount: Integer;
+    PreviewGroup: TGroupBox;
+    LCDPreview: TLCDPreview;
+    MiscBarPreviewGroup: TGroupBox;
+    MiscBarPreview: TLCDPreview;
+    MiscBarSampleSlider: TTrackBar;
+    MiscBarSampleLabel: TLabel;
+    PerfBrowseButton, PerfEditButton: TButton;
+    PerfSavedCount, PerfLiveValue, PerfLiveStatus, PerfLivePath: TLabel;
+    PerfSampleTimer: TTimer;
+    PerfSampler: TPerfSampler;
+    PerfSelectedSlot: Integer;
+    PerfLoading: Boolean;
+    PreviewInfoLabel: TLabel;
+    PreviewAnimate: TCheckBox;
+    PreviewRefreshButton: TButton;
+    PreviewTimer: TTimer;
+    PreviewSignature: String;
+    procedure UpdateActionDetails;
+    procedure UpdateActionMoveButtons;
+    function GridActionSignature(Row: Integer): String;
+    function InsertActionRow: Integer;
     procedure LoadCCharSpeedButtonGlyphs;
     procedure SaveScreen(scr: integer);
     procedure LoadScreen(scr: integer);
+    procedure RefreshScreenLineControls;
+    procedure LayoutScreenSections;
+    procedure BuildScreenEditor;
+    procedure LayoutEditorRows(Sender: TObject);
+    procedure PreviewSplitterMouseDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+    procedure PreviewSplitterMouseMove(Sender: TObject; Shift: TShiftState; X, Y: Integer);
+    procedure PreviewSplitterMouseUp(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+    procedure LayoutPreviewSurface(Sender: TObject);
+    procedure PreviewZoomChanged(Sender: TObject);
+    procedure UpdateScreenFilterIndicator;
+    procedure LayoutOtherTabs;
+    procedure LayoutLCDConnection;
+    procedure PreviewTimerTick(Sender: TObject);
+    procedure BuildMiscBarPreview;
+    procedure BuildPerfTab;
+    procedure BuildPluginManager;
+    procedure LayoutPluginManager(Sender: TObject);
+    procedure FilterPluginList;
+    function PluginCatalogInfo(const Name: String): TPluginFileInfo;
+    function PluginFileKind(const Name: String): TPluginFileKind;
+    function PluginProtocolLabel(const Name: String): String;
+    function SelectedPluginName: String;
+    procedure PluginSearchChanged(Sender: TObject);
+    procedure PluginStatusTick(Sender: TObject);
+    procedure ClearPluginDetails;
+    procedure PluginFunctionChanged(Sender: TObject);
+    procedure PluginParameterChanged(Sender: TObject);
+    procedure LoadPluginDescriptions(const Name: String);
+    procedure RefreshPerfSlots(PreferredSlot: Integer = 0);
+    procedure PerfSavedSelection(Sender: TObject; User: Boolean);
+    procedure PerfSavedInsert(Sender: TObject);
+    procedure PerfBrowseClick(Sender: TObject);
+    procedure PerfSampleTick(Sender: TObject);
+    procedure UpdatePerfReading(const Reading: TPerfReading);
+    procedure UpdateMiscBarPreview(Sender: TObject);
+    procedure MiscSelectionChanged(Sender: TObject; User: Boolean);
+    procedure GetPreviewColors(out Foreground, Background: TColor);
+    procedure PreviewRefreshPluginsClick(Sender: TObject);
+    function SelectedDriverName: String;
     procedure LoadHint(DisplayDLLName: string);
     procedure LoadConfig(Sender: TObject);
     procedure LoadSettings(Sender: TObject);
+    procedure ApplySettings(ForceDriverReconnect: Boolean);
     procedure CustomCharToButtonGlyph(Button: TSpeedButton; CustomArray: TCustomArray);
     procedure SavedCustomCharButtonClick(Sender: TObject);
+    function ScreenGlyphUsedInline(Slot: Integer; IncludeReferences: Boolean): Boolean;
+    function SaveGlyphTo(Destination: TGlyphDestination; Slot: Integer; const Glyph: TCustomArray): Boolean;
+    function FindFreeScreenGlyphSlot: Integer;
+    function CurrentGlyphDestination: TGlyphDestination;
+    function CurrentGlyphSlot: Integer;
+    procedure SelectGlyphDestination(Destination: TGlyphDestination; Slot: Integer);
+    procedure UpdateGlyphDestination;
+    function GlyphDestinationName(Destination: TGlyphDestination; Slot: Integer): String;
+    procedure WriteScreenGlyph(Screen, Slot: Integer; const Definition: String);
+    procedure WriteGlobalGlyph(Slot: Integer; const Definition: String);
+    procedure RefreshGlobalGlyphs;
+    procedure EditGlyphSlot(Screen, Slot: Integer);
+    function GetDraggedGlyph(Source: TObject; out Glyph: TCustomArray; out DisplaySlot: Integer): Boolean;
+    function CanInsertScreenGlyph: Boolean;
     procedure CCharDefFormApply(Sender: TObject);
     procedure CCharDefFormOK(Sender: TObject);
     procedure CCharDefFormCancel(Sender: TObject);
     procedure CCharDefFormEditEnter(Sender: TObject);
+    procedure RememberGlyphWindow(Sender: TObject; var CloseAction: TCloseAction);
+    procedure RememberLineWindow(Sender: TObject; var CloseAction: TCloseAction);
     procedure PluginsColorChooser(X, Y: integer);
+  public
+    procedure RefreshActionMonitor(const AppliedResults: TActionEvaluations; Executing: Boolean);
+    procedure SyncAppliedActionEnabled(Index: Integer; const Previous, Current: String);
+    function ImportActionLines(const Lines: TStrings): Boolean;
+    procedure ExportActionLines(Row: Integer; Lines: TStrings);
+    function MoveActionRow(Source, Destination: Integer): Boolean;
+    procedure ImportScreenLines(const Lines: TStrings);
+    procedure ExportScreenLines(Lines: TStrings);
+    destructor Destroy; override;
   end;
 
 procedure UpdateSetupForm(cKey: char);
@@ -678,27 +829,15 @@ var
 implementation
 
 uses
-  ShellApi, Graphics, SysUtils, dateutils, UCCharDef,
+  ShellApi, SysUtils, dateutils, UCCharDef, UWindowPlacement,
 {$IFNDEF STANDALONESETUP}
   UMain,
 {$ELSE}
   JwaTlHelp32,
   strutils,
 {$ENDIF}
-   UDataNetwork, UDataWinamp, UData,
+   UDataNetwork, UNetworkAdapterManager, UDataWinamp, UData, UPerfExplorer, UPluginDiagnostics, Math,
   UIconUtils, UUtils, IpRtrMib, IpHlpApi, lazutf8, registry, IniFiles, StrUtils;
-
-function PdhEnumObjectsA( szDataSource: PAnsiChar; szMachineName: PAnsiChar; mszObjectList: PPAnsiChar; pcchBufferSize: PDWORD; dwDetailLevel: DWORD; bRefresh: boolean ) : HRESULT; stdcall; external 'pdh' name 'PdhEnumObjectsA';
-function PdhEnumObjectItemsW( szDataSource: PAnsiString;
-  szMachineName: PAnsiString;
-  szObjectName: pointer;
-  mszCounterList: PPWideChar;
-  pcchCounterListLength: PDWORD;
-  mszInstanceList: PPWideChar;
-  pcchInstanceListLength: PDWORD;
-  dwDetailLevel: DWORD;
-  dwFlags: DWORD ) : HRESULT; stdcall; external 'pdh' name 'PdhEnumObjectItemsW';
-
 
 {$R *.lfm}
 
@@ -707,158 +846,191 @@ begin
   VariableEdit.Hint:=VariableEdit.Text;
 end;
 
-procedure TSetupForm.pdhRefreshButtonClick(Sender: TObject);
-var
-  buffsize: DWORD;
-  buff: array of byte;
-  ret: HRESULT;
-  list: array of string;
-  i: integer;
+procedure TSetupForm.BuildPerfTab;
+var Header, ButtonsPanel, SamplePanel: TPanel;
+  function AddLabel(Parent: TWinControl; const Text: String; Height: Integer): TLabel;
+  begin
+    Result := TLabel.Create(Self);
+    Result.Parent := Parent;
+    Result.Top := Parent.ClientHeight;
+    Result.Align := alTop;
+    Result.AutoSize := False;
+    Result.Height := Height;
+    Result.Caption := Text;
+    Result.WordWrap := True;
+    Result.Layout := tlCenter;
+  end;
 begin
-
-
-  buffsize := 0;
-  if (PdhEnumObjectsA(nil, nil, nil, @buffsize, PERF_DETAIL_WIZARD, true) = PDH_MORE_DATA) then
-  begin
-    // according to https://learn.microsoft.com/en-us/windows/win32/api/pdh/nf-pdh-pdhenumobjectsa
-    // Were only supposed to add 1 on xp but we get a range check error sometimes without it here
-    SetLength(buff, buffsize+1);
-    ret := PdhEnumObjectsA(nil, nil, @buff[0], @buffsize, PERF_DETAIL_WIZARD, false);
-    if ret <> 0 then
-    begin
-      PerfCountersListBox.Clear;
-      PerfCountersListBox.Enabled := false;
-      PerfCountersListBox.Items.Add('Failed: PdhEnumObjects ' + inttostr(ret));
-      PerfCountersListBox.Items.Add('Try refresh');
-      exit;
-    end;
-    FormatComboBox.Enabled := true;
-    ScalingComboBox.Enabled := true;
-    Button2.Enabled := true;
-    PerfSettingsIndexComboBox.Enabled := true;
-  end
-  else
-  begin
-    PerfCountersListBox.Clear;
-    PerfCountersListBox.Enabled := false;
-    PerfCountersListBox.Items.Add('Failed: PdhEnumObjects failed');
-    PerfCountersListBox.Items.Add('Try refresh');
-    exit;
-  end;
-  PerfCountersListBox.Enabled := true;
-
-  while length(buff) > 0 do
-  begin
-    SetLength(list, length(list)+1);
-    list[length(list) -1] := PAnsiChar(buff);
-    delete(buff, 0, length(PAnsiChar(buff)) +1);
-    if (list[length(list)-1] = '') then
-      delete(list, length(list)-1, 1);
-  end;
-  PerfCountersListBox.Clear;
-  for i := 0 to length(list) -1 do
-  PerfCountersListBox.Items.AddText(TEncoding.ANSI.GetAnsiString(tbytes(list[i])));
-
-  PerfSettingsIndexComboBox.Clear;
-  for i := 1 to length(config.PerfSettings) do
-    PerfSettingsIndexComboBox.Items.Add(inttostr(i));
-
-    PerfSettingsIndexComboBox.ItemIndex := 0;
-  PerfSettingsIndexComboBoxChange(Sender);
+  PerfSampler := TPerfSampler.Create;
+  Header := TPanel.Create(Self);
+  Header.Parent := PerfTabSheet;
+  Header.Align := alTop;
+  Header.Height := 64;
+  Header.BevelOuter := bvNone;
+  Header.BorderWidth := 5;
+  PerfBrowseButton := TButton.Create(Self);
+  PerfBrowseButton.Parent := Header;
+  PerfBrowseButton.Align := alTop;
+  PerfBrowseButton.Height := 30;
+  PerfBrowseButton.Caption := 'Browse Windows counters...';
+  PerfBrowseButton.Hint := 'Search performance counters, inspect live samples and save to a numbered slot.';
+  PerfBrowseButton.ShowHint := True;
+  PerfBrowseButton.OnClick := PerfBrowseClick;
+  PerfSavedCount := AddLabel(Header, 'Saved counters', 22);
+  PerfSavedCount.Font.Style := [fsBold];
+  SamplePanel := TPanel.Create(Self);
+  SamplePanel.Parent := PerfTabSheet;
+  SamplePanel.Align := alBottom;
+  SamplePanel.Height := 145;
+  SamplePanel.BevelOuter := bvNone;
+  SamplePanel.BorderWidth := 5;
+  ButtonsPanel := TPanel.Create(Self);
+  ButtonsPanel.Parent := SamplePanel;
+  ButtonsPanel.Align := alBottom;
+  ButtonsPanel.Height := 30;
+  ButtonsPanel.BevelOuter := bvNone;
+  PerfEditButton := TButton.Create(Self);
+  PerfEditButton.Parent := ButtonsPanel;
+  PerfEditButton.Align := alClient;
+  PerfEditButton.Caption := 'Edit selected counter...';
+  PerfEditButton.Enabled := False;
+  PerfEditButton.OnClick := PerfBrowseClick;
+  PerfLivePath := AddLabel(SamplePanel, '', 45);
+  PerfLivePath.ShowHint := True;
+  PerfLiveStatus := AddLabel(SamplePanel, 'Select a saved counter', 23);
+  PerfLiveValue := AddLabel(SamplePanel, '--', 37);
+  PerfLiveValue.Font.Height := -23;
+  PerfLiveValue.Font.Style := [fsBold];
+  PerfCountersListBox := TListBox.Create(Self);
+  PerfCountersListBox.Parent := PerfTabSheet;
+  PerfCountersListBox.Align := alClient;
+  PerfCountersListBox.BorderSpacing.Left := 5;
+  PerfCountersListBox.BorderSpacing.Right := 5;
+  PerfCountersListBox.OnSelectionChange := PerfSavedSelection;
+  PerfCountersListBox.OnDblClick := PerfSavedInsert;
+  PerfCountersListBox.OnKeyUp := ListBoxKeyUp;
+  PerfSampleTimer := TTimer.Create(Self);
+  PerfSampleTimer.Enabled := False;
+  PerfSampleTimer.Interval := 1000;
+  PerfSampleTimer.OnTimer := PerfSampleTick;
 end;
 
-procedure TSetupForm.PerfCountersListBoxClick(Sender: TObject);
-var
-  item: string;
-  buff1size: DWORD;
-  buff2size: DWORD;
-  buff1: array of widechar;
-  buff2: array of widechar;
-  ret: HRESULT;
-  list: array of string;
-  wideChars   : array[0..255] of WideChar;
+procedure TSetupForm.RefreshPerfSlots(PreferredSlot: Integer);
+var Settings: TPerfSettingsArray; I, Row: Integer;
 begin
-  item := PerfCountersListBox.GetSelectedText;
-  StringToWideChar(rawbytestring(item), wideChars, 255);
-  buff1size := 0;
-  buff2size := 0;
-  PerfCountersListBox.Hint := PerfCountersListBox.GetSelectedText;
+  if not Assigned(PerfCountersListBox) or not Assigned(config) then Exit;
+  if PreferredSlot = 0 then PreferredSlot := PerfSelectedSlot;
+  Config.GetPerfSettings(Settings);
+  PerfLoading := True;
+  PerfCountersListBox.Items.BeginUpdate;
+  try
+    PerfCountersListBox.Items.Clear;
+    Row := -1;
+    for I := 1 to MaxPerfCounters do
+      if PerfSettingAssigned(Settings[I]) then
+      begin
+        PerfCountersListBox.Items.AddObject(PerfSlotCaption(I, Settings[I]), TObject(PtrInt(I)));
+        if I = PreferredSlot then Row := PerfCountersListBox.Items.Count - 1;
+      end;
+    if (Row = -1) and (PerfCountersListBox.Items.Count > 0) then Row := 0;
+    PerfCountersListBox.ItemIndex := Row;
+    PerfSavedCount.Caption := Format('Saved counters (%d / %d)', [PerfCountersListBox.Items.Count, MaxPerfCounters]);
+  finally
+    PerfCountersListBox.Items.EndUpdate;
+    PerfLoading := False;
+  end;
+  PerfSavedSelection(nil, False);
+end;
 
-  if ( PdhEnumObjectItemsW(nil, nil, pwidechar(wideChars), nil, @buff1size, nil, @buff2size, PERF_DETAIL_WIZARD, 0) = PDH_MORE_DATA ) then
+procedure TSetupForm.UpdatePerfReading(const Reading: TPerfReading);
+begin
+  if Reading.Valid then
   begin
-    // according to https://learn.microsoft.com/en-us/windows/win32/api/pdh/nf-pdh-pdhenumobjectsa
-    // We're only supposed to add 1 on xp and only to PdhEnumObjectsA buffer but we get a range check error
-    // on certain counters without it here
-    SetLength(buff1, buff1size+1);
-    SetLength(buff2, buff2size+1);
-    ret := PdhEnumObjectItemsW(nil, nil, pwidechar(wideChars), @buff1[0], @buff1size, @buff2[0], @buff2size, PERF_DETAIL_WIZARD, 0);
-    if ret <> 0 then
+    PerfLiveValue.Caption := Reading.Value;
+    PerfLiveValue.Font.Color := $00005014;
+  end
+  else
+  begin
+    PerfLiveValue.Caption := '--';
+    PerfLiveValue.Font.Color := clGrayText;
+  end;
+  PerfLiveStatus.Caption := Reading.Status;
+end;
+
+procedure TSetupForm.PerfSavedSelection(Sender: TObject; User: Boolean);
+var Settings: TPerfSettingsArray; Slot: Integer;
+begin
+  if PerfLoading or not Assigned(config) or not Assigned(PerfSampler) then Exit;
+  Slot := 0;
+  if PerfCountersListBox.ItemIndex >= 0 then Slot := PtrInt(PerfCountersListBox.Items.Objects[PerfCountersListBox.ItemIndex]);
+  PerfSelectedSlot := Slot;
+  PerfEditButton.Enabled := Slot > 0;
+  PerfSampler.Close;
+  if Slot > 0 then
+  begin
+    Config.GetPerfSettings(Settings);
+    PerfLivePath.Caption := PerfCounterPath(Settings[Slot]);
+    PerfLivePath.Hint := PerfLivePath.Caption;
+    if LeftPageControl.ActivePage = PerfTabSheet then
     begin
-      PerfCountersListBox.Clear;
-      PerfCountersListBox.Enabled := false;
-      PerfCountersListBox.Items.Add('Failed: PdhEnumObjectItems ' + inttostr(ret));
-      PerfCountersListBox.Items.Add('Try refresh');
-      exit;
+      VariableEdit.Text := PerfCommand(Slot, Settings[Slot]);
+      PerfSampler.SelectCounter(Settings[Slot]);
+      UpdatePerfReading(PerfSampler.Reading);
     end;
   end
   else
   begin
-    PerfCountersListBox.Clear;
-    PerfCountersListBox.Enabled := false;
-    PerfCountersListBox.Items.Add('Failed: PdhEnumObjectItems failed');
-    PerfCountersListBox.Items.Add('Try refresh');
-    exit;
+    PerfLivePath.Caption := '';
+    PerfLiveValue.Caption := '--';
+    PerfLiveStatus.Caption := 'Browse counters to save a measurement';
+    if LeftPageControl.ActivePage = PerfTabSheet then VariableEdit.Text := NoVariable;
   end;
-
-  while length(buff1) > 0 do
-  begin
-    SetLength(list, length(list)+1);
-    list[length(list) -1] := PWideChar(buff1);
-
-    delete(buff1, 0, length(PWideChar(buff1))+1);
-    if (list[length(list)-1] = '') then
-      delete(list, length(list)-1, 1);
-  end;
-
-  CountersComboBox.Clear;
-  if (length(list) > 0) then
-  begin
-    CountersComboBox.Enabled := true;
-    CountersComboBox.Items.AddStrings(list);
-    CountersComboBox.ItemIndex := 0;
-  end
-  else
-    CountersComboBox.Enabled := false;
-
-  SetLength(list, 0);
-
-  while length(buff2) > 0 do
-  begin
-    SetLength(list, length(list)+1);
-    list[length(list) -1] := PWideChar(buff2);
-    delete(buff2, 0, length(PWideChar(buff2)) +1);
-    if (list[length(list)-1] = '') then
-      delete(list, length(list)-1, 1);
-  end;
-
-  InstancesComboBox.Clear;
-  if (length(list) > 0) then
-  begin
-    InstancesComboBox.Enabled := true;
-    InstancesComboBox.Items.AddStrings(list);
-    InstancesComboBox.ItemIndex := 0;
-  end
-  else
-    InstancesComboBox.Enabled := false;
 end;
 
-procedure TSetupForm.Button2Click(Sender: TObject);
+procedure TSetupForm.PerfSavedInsert(Sender: TObject);
+var Settings: TPerfSettingsArray;
 begin
-  config.PerfSettings[PerfSettingsIndexComboBox.ItemIndex+1].PerfObject := PerfCountersListBox.GetSelectedText;
-  config.PerfSettings[PerfSettingsIndexComboBox.ItemIndex+1].Counter := CountersComboBox.Text;
-  config.PerfSettings[PerfSettingsIndexComboBox.ItemIndex+1].Instance := InstancesComboBox.Text;
-  config.PerfSettings[PerfSettingsIndexComboBox.ItemIndex+1].Format := FormatComboBox.ItemIndex;
-  config.PerfSettings[PerfSettingsIndexComboBox.ItemIndex+1].Scaling := ScalingComboBox.ItemIndex;
+  if PerfSelectedSlot > 0 then
+  begin
+    Config.GetPerfSettings(Settings);
+    VariableEdit.Text := PerfCommand(PerfSelectedSlot, Settings[PerfSelectedSlot]);
+    InsertButtonClick(nil);
+  end;
+end;
+
+procedure TSetupForm.PerfSampleTick(Sender: TObject);
+begin
+  if (LeftPageControl.ActivePage = PerfTabSheet) and (PerfSelectedSlot > 0) then
+    UpdatePerfReading(PerfSampler.Poll);
+end;
+
+procedure TSetupForm.PerfBrowseClick(Sender: TObject);
+var Explorer: TPerfExplorerForm; InitialSlot, SavedSlot: Integer; InsertSaved: Boolean;
+    Settings: TPerfSettingsArray;
+begin
+  InitialSlot := 0;
+  if Sender = PerfEditButton then InitialSlot := PerfSelectedSlot;
+  PerfSampleTimer.Enabled := False;
+  PerfSampler.Close;
+  SavedSlot := 0;
+  InsertSaved := False;
+  Explorer := nil;
+  try
+    Explorer := TPerfExplorerForm.CreateExplorer(Self, InitialSlot);
+    RestoreWindowBounds(Explorer, Self, UnsetWindowPosition, UnsetWindowPosition, Explorer.Width, Explorer.Height);
+    InsertSaved := Explorer.ShowModal = mrOK;
+    SavedSlot := Explorer.SavedSlot;
+  finally
+    Explorer.Free;
+    RefreshPerfSlots(SavedSlot);
+    PerfSampleTimer.Enabled := LeftPageControl.ActivePage = PerfTabSheet;
+  end;
+  if InsertSaved and (SavedSlot > 0) then
+  begin
+    Config.GetPerfSettings(Settings);
+    VariableEdit.Text := PerfCommand(SavedSlot, Settings[SavedSlot]);
+    InsertButtonClick(nil);
+  end;
 end;
 
 // fix some silliness in the way controls are resized(or rather, not resized)
@@ -894,11 +1066,13 @@ begin
   if CCharDefForm = nil then
   begin
     CCharDefForm := TCCharDefForm.Create(Self);
+    CCharDefForm.PopupMode := pmExplicit;
+    CCharDefForm.PopupParent := Self;
+    CCharDefForm.OnClose := RememberGlyphWindow;
     CCharDefForm.CCharDefFormApplyButton.OnClick := CCharDefFormApply;
     CCharDefForm.CCharDefFormOKButton.OnClick := CCharDefFormOK;
     CCharDefForm.CCharDefFormCancelButton.OnClick := CCharDefFormCancel;
-    CCharDefForm.Top := config.CCharFormTop;
-    CCharDefForm.Left := config.CCharFormLeft;
+    CCharDefForm.ShowScreenNumber(ScreenSpinEdit.Value);
     if config.Snapping then
     begin
       CCharDefForm.SnapOptions.SnapFormTarget := true;
@@ -918,10 +1092,17 @@ begin
       CCharDefForm.EditArray[loop].Text := config.screen[ScreenSpinEdit.Value].CustomCharacters[loop];
     end;
 
-    CCharDefForm.Show;
-    CCharDefForm.EditArray[1].SetFocus;
   end;
 
+  if not CCharDefForm.Visible then
+  begin
+    RestoreWindowBounds(CCharDefForm, Self, config.CCharFormLeft,
+      config.CCharFormTop, 0, 0);
+    CCharDefForm.Show;
+    CCharDefForm.EditArray[1].SetFocus;
+  end
+  else
+    CCharDefForm.BringToFront;
 end;
 
 ////////////////////////////
@@ -937,126 +1118,107 @@ begin
   ExportPopupMenu.PopUp;
 end;
 
-procedure TSetupForm.ImportFileMenuItemClick(Sender: TObject);
+procedure TSetupForm.ImportScreenLines(const Lines: TStrings);
 var
-  Lines: TStringlist;
-  str: string;
-  i, j: integer;
+  Entry, Key: String;
+  Index, Row: Integer;
 begin
-
-  if ImportFileOpenDialog.Execute then
+  for Index := 0 to Lines.Count - 1 do
   begin
-    Lines := TStringlist.Create;
-    Lines.LoadFromFile(ImportFileOpenDialog.FileName);
-    For i := 0 to lines.Count -1 do
+    Entry := Lines[Index];
+    for Row := 1 to MaxLines do
     begin
-      str := lines[i];
-      for j := 1 to MaxLines do
+      Key := Format('Text%.2d="', [Row]);
+      if (Pos(Key, Entry) = 1) and (Length(Entry) > Length(Key)) and
+        (Entry[Length(Entry)] = '"') then
       begin
-        if (pos('Text0'+inttostr(j)+'="', str) > 0) then
-        begin
-          // is the line longer than Text0N=" and is the last char "
-          if (length(str) > 8) and (copy(str, length(str), 1) = '"') then
-          begin
-            // looks good copy the text
-            LineEditArray[j].Text := copy(str, 9 , length(str) - 9);
-          end;
-        end;
+        LineEditArray[Row].Text := Copy(Entry, Length(Key) + 1,
+          Length(Entry) - Length(Key) - 1);
+        Break;
       end;
     end;
-
-    for i := 1 to 8 do
-    for j := 0 to lines.Count -1 do
-      if pos('CustomCharacters'+inttostr(i)+'=', lines[j]) > 0 then
+    for Row := 1 to 8 do
+    begin
+      Key := 'CustomCharacters' + IntToStr(Row) + '=';
+      if Pos(Key, Entry) = 1 then
       begin
-        str := copy(lines[j], 19);
-        delete(str, pos(#$0D, str),1); // remove this or something will get mad
-        config.screen[ScreenSpinEdit.Value].CustomCharacters[i] := str;
+        config.screen[ScreenSpinEdit.Value].CustomCharacters[Row] :=
+          Copy(Entry, Length(Key) + 1, MaxInt);
+        Break;
       end;
-    LoadCCharSpeedButtonGlyphs;
+    end;
+  end;
+  LoadCCharSpeedButtonGlyphs;
+end;
+
+procedure TSetupForm.ExportScreenLines(Lines: TStrings);
+var Row: Integer;
+begin
+  Lines.Clear;
+  for Row := 1 to MaxLines do
+    Lines.Add(Format('Text%.2d="%s"', [Row, LineEditArray[Row].Text]));
+  for Row := 1 to 8 do
+    Lines.Add('CustomCharacters' + IntToStr(Row) + '=' +
+      config.screen[ScreenSpinEdit.Value].CustomCharacters[Row]);
+end;
+
+procedure TSetupForm.ImportFileMenuItemClick(Sender: TObject);
+var Lines: TStringList;
+begin
+  if not ImportFileOpenDialog.Execute then Exit;
+  Lines := TStringList.Create;
+  try
+    Lines.LoadFromFile(ImportFileOpenDialog.FileName);
+    ImportScreenLines(Lines);
+  finally
     Lines.Free;
   end;
 end;
 
 procedure TSetupForm.ExportFileMenuItemClick(Sender: TObject);
-var
-  Lines: TStringlist;
-  i: integer;
+var Lines: TStringList;
 begin
-  ExportFileSaveDialog.FileName := ('screen'+inttostr(ScreenSpinEdit.Value)+'.txt');
-  if ExportFileSaveDialog.Execute then
-  begin
-    Lines := TStringlist.Create;
-    for i := 1 to MaxLines do
-      Lines.Add('Text0'+inttostr(i)+'="'+LineEditArray[i].Text+'"');
-    for i := 1 to 8 do
-      Lines.Add('CustomCharacters'+inttostr(i)+'='+config.screen[ScreenSpinEdit.Value].CustomCharacters[i]);
-
-    Lines.SaveToFile(ExportFileSaveDialog.Filename);
+  ExportFileSaveDialog.FileName := 'screen' + IntToStr(ScreenSpinEdit.Value) + '.txt';
+  if not ExportFileSaveDialog.Execute then Exit;
+  Lines := TStringList.Create;
+  try
+    ExportScreenLines(Lines);
+    Lines.SaveToFile(ExportFileSaveDialog.FileName);
+  finally
+    Lines.Free;
   end;
-  Lines.Free;
 end;
 
 procedure TSetupForm.ImportLinesClipboardMenuItemClick(Sender: TObject);
 var
   Clipboard: TClipboard;
-  Lines: TStringlist;
-  str: string;
-  i, j: integer;
+  Lines: TStringList;
 begin
   Clipboard := TClipboard.Create;
-  Lines := TStringlist.Create;
-  Lines.AddDelimitedtext(Clipboard.AsText, #10, true);
-  For i := 0 to lines.Count -1 do
-  begin
-    str := lines[i];
-    // Remove the CR (#13) char
-    delete(str, pos(#13, str),1);
-    for j := 1 to MaxLines do
-    begin
-      if (pos('Text0'+inttostr(j)+'="', str) > 0) then
-      begin
-        // is the line longer than Text0N=" and is the last char "
-        if (length(str) > 8) and (copy(str, length(str), 1) = '"') then
-        begin
-          // looks good copy the text
-          LineEditArray[j].Text := copy(str, 9 , length(str) - 9);
-        end;
-      end;
-    end;
+  Lines := TStringList.Create;
+  try
+    Lines.Text := Clipboard.AsText;
+    ImportScreenLines(Lines);
+  finally
+    Lines.Free;
+    Clipboard.Free;
   end;
-  for i := 1 to 8 do
-    for j := 0 to lines.Count -1 do
-      if pos('CustomCharacters'+inttostr(i)+'=', lines[j]) > 0 then
-      begin
-        str := copy(lines[j], 19);
-        delete(str, pos(#$0D, str),1); // remove this or something will get mad
-        config.screen[ScreenSpinEdit.Value].CustomCharacters[i] := str;
-      end;
-
-  LoadCCharSpeedButtonGlyphs;
-  Lines.Free;
-  Clipboard.free;
 end;
 
 procedure TSetupForm.ExportLinesClipboardMenuitemClick(Sender: TObject);
 var
   Clipboard: TClipboard;
-  Lines: TStringlist;
-  i: integer;
+  Lines: TStringList;
 begin
   Clipboard := TClipboard.Create;
-  Lines := TStringlist.Create;
-
-  for i := 1 to MaxLines do
-    Lines.Add('Text0'+inttostr(i)+'="'+LineEditArray[i].Text+'"');
-
-  for i := 1 to 8 do
-      Lines.Add('CustomCharacters'+inttostr(i)+'='+config.screen[ScreenSpinEdit.Value].CustomCharacters[i]);
-
-  Clipboard.AsText := Lines.Text;
-  Lines.Free;
-  Clipboard.Free;
+  Lines := TStringList.Create;
+  try
+    ExportScreenLines(Lines);
+    Clipboard.AsText := Lines.Text;
+  finally
+    Lines.Free;
+    Clipboard.Free;
+  end;
 end;
 
 procedure TSetupForm.AddRSSButtonClick(Sender: TObject);
@@ -1081,10 +1243,7 @@ end;
 
 procedure TSetupForm.ActionLogButtonClick(Sender: TObject);
 begin
-  if LCDSmartieDisplayForm.ActionLogForm.Visible then
-    LCDSmartieDisplayForm.ActionLogForm.Hide
-  else
-    LCDSmartieDisplayForm.ActionLogForm.Show;
+  LCDSmartieDisplayForm.ShowActionLogMenuItemClick(Sender);
 end;
 
 procedure TSetupForm.UpdateRSSButtonClick(Sender: TObject);
@@ -1235,8 +1394,455 @@ begin
     end;
 end;
 
+procedure TSetupForm.LayoutScreenSections;
+var
+  GlyphTop, PageWidth, WorkspaceTop, DesiredPreview, EditorHeight: Integer;
+begin
+  if not Assigned(WorkspacePanel) or not Assigned(PreviewGroup) or not Assigned(PreviewSplitter) then Exit;
+  PageWidth := ScreensTabSheet.ClientWidth;
+  GroupBox15.SetBounds(6, 8, 238, 128);
+  PlaybackGroup.SetBounds(252, 8, 270, 128);
+  GlyphTop := ScreensTabSheet.ClientHeight - GroupBox3.Height - 6;
+  GroupBox3.SetBounds(6, GlyphTop, GroupBox3.Width, GroupBox3.Height);
+  if PageWidth >= 710 then
+  begin
+    ScreenToolsGroup.SetBounds(530, 8, PageWidth - 536, 128);
+    CopyToScreenButton.SetBounds(8, 4, 90, 24);
+    CopyToScreenSpinEdit.SetBounds(106, 5, 50, 23);
+    MoveToScreenButton.SetBounds(8, 35, 90, 24);
+    MoveToScreenSpinEdit.SetBounds(106, 36, 50, 23);
+    SwapWithScreenButton.SetBounds(8, 66, 90, 24);
+    SwapWithScreenSpinEdit.SetBounds(106, 67, 50, 23);
+    LineExchangeGroup.SetBounds(497, GlyphTop, 166, 49);
+    WorkspaceTop := 144;
+  end
+  else
+  begin
+    ScreenToolsGroup.SetBounds(6, 144, 398, 49);
+    CopyToScreenButton.SetBounds(6, 4, 74, 24);
+    CopyToScreenSpinEdit.SetBounds(84, 5, 43, 23);
+    MoveToScreenButton.SetBounds(130, 4, 74, 24);
+    MoveToScreenSpinEdit.SetBounds(208, 5, 43, 23);
+    SwapWithScreenButton.SetBounds(254, 4, 74, 24);
+    SwapWithScreenSpinEdit.SetBounds(332, 5, 43, 23);
+    LineExchangeGroup.SetBounds(412, 144, 166, 49);
+    WorkspaceTop := 199;
+  end;
+  WorkspacePanel.SetBounds(6, WorkspaceTop, PageWidth - 12,
+    Max(152, GlyphTop - WorkspaceTop - 8));
+  DesiredPreview := PreviewPreferredHeight;
+  if DesiredPreview = 0 then
+    DesiredPreview := Max(WorkspacePanel.Height div 2,
+      WorkspacePanel.Height - 20 - Max(1, LineCount) * 26 - 6);
+  DesiredPreview := EnsureRange(DesiredPreview, 76, Max(76, WorkspacePanel.Height - 76));
+  EditorHeight := WorkspacePanel.ClientHeight - DesiredPreview - 6;
+  EditorPane.SetBounds(0, 0, WorkspacePanel.ClientWidth, EditorHeight);
+  PreviewSplitter.SetBounds(0, EditorHeight, WorkspacePanel.ClientWidth, 6);
+  PreviewGroup.SetBounds(0, EditorHeight + 6, WorkspacePanel.ClientWidth, DesiredPreview);
+  LayoutEditorRows(nil);
+end;
+
+procedure TSetupForm.PreviewSplitterMouseDown(Sender: TObject; Button: TMouseButton;
+  Shift: TShiftState; X, Y: Integer);
+begin
+  if Button <> mbLeft then Exit;
+  SplitterDragging := True;
+  SplitterDragStartY := PreviewSplitter.ClientToScreen(Point(X, Y)).Y;
+  SplitterStartHeight := PreviewGroup.Height;
+  Windows.SetCapture(PreviewSplitter.Handle);
+end;
+
+procedure TSetupForm.PreviewSplitterMouseMove(Sender: TObject; Shift: TShiftState;
+  X, Y: Integer);
+begin
+  if not SplitterDragging then Exit;
+  PreviewPreferredHeight := EnsureRange(SplitterStartHeight + SplitterDragStartY -
+    PreviewSplitter.ClientToScreen(Point(X, Y)).Y, 76, Max(76, WorkspacePanel.Height - 76));
+  LayoutScreenSections;
+end;
+
+procedure TSetupForm.PreviewSplitterMouseUp(Sender: TObject; Button: TMouseButton;
+  Shift: TShiftState; X, Y: Integer);
+begin
+  if Button <> mbLeft then Exit;
+  SplitterDragging := False;
+  Windows.ReleaseCapture;
+end;
+
+procedure TSetupForm.LayoutEditorRows(Sender: TObject);
+var
+  Line, RowWidth, VisibleLines, Y: Integer;
+  Overflow: TLineOverflow;
+  AlignChoice: TLineAlignment;
+const
+  OverflowLeft: array[TLineOverflow] of Integer = (0, 40, 96);
+  OverflowWidth: array[TLineOverflow] of Integer = (40, 46, 28);
+  AlignmentLeft: array[TLineAlignment] of Integer = (0, 37);
+  AlignmentWidth: array[TLineAlignment] of Integer = (37, 45);
+begin
+  if not Assigned(RowPanel) or not Assigned(LineEditArray[MaxLines]) or
+    not Assigned(AlignHeader) then Exit;
+  VisibleLines := LineCount;
+  if VisibleLines <= 0 then VisibleLines := MaxLines;
+  RowWidth := Max(300, LineViewport.ClientWidth - 18);
+  RowPanel.Width := RowWidth;
+  RowPanel.Height := VisibleLines * 26;
+  MotionHeader.Left := RowWidth - 218;
+  ContinueHeader.Left := RowWidth - 122;
+  AlignHeader.Left := RowWidth - 84;
+  for Line := 1 to MaxLines do
+  begin
+    Y := (Line - 1) * 26;
+    RowNumbers[Line].SetBounds(2, Y + 5, 25, 16);
+    LineEditArray[Line].SetBounds(28, Y, Max(20, RowWidth - 314), 25);
+    ContinuedLineLabel[Line].SetBounds(32, Y + 5, 180, 17);
+    LineEditButtonArray[Line].SetBounds(RowWidth - 286, Y, 23, 25);
+    LineClearButtonArray[Line].SetBounds(RowWidth - 262, Y, 23, 25);
+    LineUpDownArray[Line].SetBounds(RowWidth - 238, Y, 17, 25);
+    for Overflow := Low(TLineOverflow) to High(TLineOverflow) do
+      OverflowButtons[Line, Overflow].SetBounds(RowWidth - 220 + OverflowLeft[Overflow],
+        Y + 1, OverflowWidth[Overflow], 23);
+    for AlignChoice := Low(TLineAlignment) to High(TLineAlignment) do
+      AlignmentButtons[Line, AlignChoice].SetBounds(RowWidth - 86 + AlignmentLeft[AlignChoice],
+        Y + 1, AlignmentWidth[AlignChoice], 23);
+  end;
+end;
+
+procedure TSetupForm.LayoutPreviewSurface(Sender: TObject);
+var Dots: Integer;
+begin
+  if not Assigned(LCDPreview) or not Assigned(PreviewZoom) then Exit;
+  Dots := PreviewZoom.ItemIndex;
+  if (Dots <= 0) or (PreviewColumns <= 0) or (PreviewRows <= 0) then
+    LCDPreview.Align := alClient
+  else
+  begin
+    LCDPreview.Align := alNone;
+    LCDPreview.Width := (PreviewColumns * 8 - 3) * Dots + 24;
+    LCDPreview.Height := (PreviewRows * 10 - 2) * Dots + 22;
+  end;
+end;
+
+procedure TSetupForm.PreviewZoomChanged(Sender: TObject);
+begin
+  PreviewScroll.HorzScrollBar.Position := 0;
+  PreviewScroll.VertScrollBar.Position := 0;
+  LCDPreview.Left := 0;
+  LCDPreview.Top := 0;
+  LayoutPreviewSurface(nil);
+  LCDPreview.Invalidate;
+end;
+
+procedure TSetupForm.PreviewTimerTick(Sender: TObject);
+var
+  ScreenData: UConfig.TScreen;
+  Glyphs: TGlyphBank;
+  Sources: TGlyphSources;
+  Lines: TScreenText;
+  Row, Columns, Rows, ScreenNumber, SizeIndex: Integer;
+  Foreground, Background: TColor;
+  Signature, Info: String;
+  MissingData, Animate, ResetScroll: Boolean;
+begin
+  if not Visible or (MainPageControl.ActivePage <> ScreensTabSheet) or
+    not PreviewGroup.Visible or not Assigned(config) or not Assigned(LCDPreview) then Exit;
+
+  SizeIndex := LCDSizeComboBox.ItemIndex + 1;
+  if (SizeIndex < 1) or (SizeIndex > MaxScreenSizes) then Exit;
+  Columns := ScreenSizes[SizeIndex].XSize;
+  Rows := ScreenSizes[SizeIndex].YSize;
+  if Columns = 0 then
+  begin
+    Columns := CustomCharsSizeEdit.Value;
+    Rows := CustomLinesSizeEdit.Value;
+  end;
+  Columns := EnsureRange(Columns, 1, MaxCols);
+  Rows := EnsureRange(Rows, 1, MaxLines);
+  ScreenNumber := ScreenSpinEdit.Value;
+  ScreenData := config.screen[ScreenNumber];
+  Signature := IntToStr(ScreenNumber) + '/' + IntToStr(Columns) + '/' + IntToStr(Rows);
+
+  for Row := 1 to Rows do
+  begin
+    ScreenData.line[Row].text := LineEditArray[Row].Text;
+    if Assigned(FormEditArray[Row]) and FormEditArray[Row].Visible then
+      ScreenData.line[Row].text := FormEditArray[Row].Memo1.Text;
+    ScreenData.line[Row].center := AlignmentMode[Row] = laCenter;
+    ScreenData.line[Row].noscroll := OverflowMode[Row] <> loScroll;
+    ScreenData.line[Row].contNextLine := (Row < Rows) and (OverflowMode[Row] = loContinue);
+    Signature := Signature + #30 + IntToStr(Ord(OverflowMode[Row])) +
+      IntToStr(Ord(AlignmentMode[Row])) + ScreenData.line[Row].text;
+  end;
+  if Assigned(CCharDefForm) and CCharDefForm.Visible then
+    for Row := 1 to 8 do
+      ScreenData.CustomCharacters[Row] := CCharDefForm.EditArray[Row].Text;
+
+  config.ResolveGlyphsForScreen(ScreenData, Glyphs, Sources);
+  MissingData := False;
+  Animate := PreviewAnimate.Checked;
+  {$IFNDEF STANDALONESETUP}
+  if Assigned(LCDSmartieDisplayForm.Data) then
+  begin
+    if ExceptOpt1RadioButton.Checked then
+      SetPreviewExceptionOptions(1, ExceptionTextEdit.Text)
+    else if ExceptOpt2RadioButton.Checked then
+      SetPreviewExceptionOptions(2, ExceptionTextEdit.Text)
+    else
+      SetPreviewExceptionOptions(0, ExceptionTextEdit.Text);
+    try
+      LCDSmartieDisplayForm.Data.EvaluatePreview(ScreenData, ScreenNumber, Columns, Rows,
+      Animate and ((GetTickCount64 div 750) mod 2 = 1),
+      Sender = PreviewRefreshButton, Glyphs, Lines, MissingData);
+    finally
+      ClearPreviewExceptionOptions;
+    end;
+  end
+  else
+  {$ENDIF}
+  begin
+    for Row := 1 to Rows do Lines[Row] := ScreenData.line[Row].text;
+    MissingData := True;
+  end;
+
+  GetPreviewColors(Foreground, Background);
+
+  ResetScroll := Signature <> PreviewSignature;
+  PreviewSignature := Signature;
+  if (PreviewColumns <> Columns) or (PreviewRows <> Rows) then
+  begin
+    PreviewColumns := Columns;
+    PreviewRows := Rows;
+    LayoutPreviewSurface(nil);
+  end;
+  LCDPreview.UpdateFrame(Lines, ScreenData, Glyphs, Columns, Rows,
+    ProgramScrollIntervalSpinEdit.Value, Foreground, Background, Animate, ResetScroll);
+  Info := IntToStr(Columns) + ' x ' + IntToStr(Rows) + ' - Screen ' + IntToStr(ScreenNumber);
+  if MissingData then Info := Info + ' - Some data is unavailable in preview';
+  if PreviewInfoLabel.Caption <> Info then PreviewInfoLabel.Caption := Info;
+end;
+
+procedure TSetupForm.GetPreviewColors(out Foreground, Background: TColor);
+begin
+  Foreground := clBlack;
+  case ColorSchemeComboBox.ItemIndex of
+    0: Background := $0001FFA8;
+    1: Background := $00FDF103;
+    2: Background := clYellow;
+    3: Background := clWhite;
+    4:
+      begin
+        Background := $00FFCE00;
+        Foreground := clWhite;
+      end;
+    else Background := $0001FFA8;
+  end;
+  {$IFNDEF STANDALONESETUP}
+  if ColorSchemeComboBox.ItemIndex = 5 then
+    LCDSmartieDisplayForm.GetPreviewSkinColors(Foreground, Background);
+  {$ENDIF}
+
+end;
+
+procedure TSetupForm.BuildMiscBarPreview;
+var SampleControls: TPanel;
+begin
+  MiscBarPreviewGroup := TGroupBox.Create(Self);
+  MiscBarPreviewGroup.Name := 'MiscBarPreviewGroup';
+  MiscBarPreviewGroup.Parent := MiscTabSheet;
+  MiscBarPreviewGroup.Caption := 'Bar preview';
+  MiscBarPreviewGroup.SetBounds(MiscListBox.Left, Label34.Top - Scale96ToForm(106),
+    MiscListBox.Width, Scale96ToForm(102));
+  MiscBarPreviewGroup.Anchors := [akLeft, akRight, akBottom];
+  MiscBarPreviewGroup.Visible := False;
+
+  SampleControls := TPanel.Create(MiscBarPreviewGroup);
+  SampleControls.Parent := MiscBarPreviewGroup;
+  SampleControls.Align := alBottom;
+  SampleControls.BevelOuter := bvNone;
+  SampleControls.Height := Scale96ToForm(30);
+  SampleControls.BorderWidth := Scale96ToForm(3);
+  MiscBarSampleLabel := TLabel.Create(MiscBarPreviewGroup);
+  MiscBarSampleLabel.Parent := SampleControls;
+  MiscBarSampleLabel.Align := alLeft;
+  MiscBarSampleLabel.Layout := tlCenter;
+  MiscBarSampleLabel.AutoSize := False;
+  MiscBarSampleLabel.Width := Scale96ToForm(92);
+  MiscBarSampleLabel.Caption := 'Sample 57%';
+  MiscBarSampleSlider := TTrackBar.Create(MiscBarPreviewGroup);
+  MiscBarSampleSlider.Name := 'MiscBarSampleSlider';
+  MiscBarSampleSlider.Parent := SampleControls;
+  MiscBarSampleSlider.Align := alClient;
+  MiscBarSampleSlider.Min := 0;
+  MiscBarSampleSlider.Max := 100;
+  MiscBarSampleSlider.Position := 57;
+  MiscBarSampleSlider.TickStyle := ComCtrls.tsNone;
+  MiscBarSampleSlider.PageSize := 10;
+  MiscBarSampleSlider.Hint := 'Adjust the sample fill percentage. This does not change the command to be inserted.';
+  MiscBarSampleSlider.ShowHint := True;
+  MiscBarSampleSlider.AccessibleName := 'Bar sample percentage';
+
+  MiscBarPreview := TLCDPreview.Create(MiscBarPreviewGroup);
+  MiscBarPreview.Name := 'MiscBarPreviewLCD';
+  MiscBarPreview.Parent := MiscBarPreviewGroup;
+  MiscBarPreview.Align := alClient;
+  MiscBarPreview.Hint := 'Ten-character sample with its own LCD character bank.';
+  MiscBarPreview.ShowHint := True;
+  MiscBarSampleSlider.OnChange := UpdateMiscBarPreview;
+  MiscListBox.OnSelectionChange := MiscSelectionChanged;
+end;
+
+procedure TSetupForm.UpdateMiscBarPreview(Sender: TObject);
+const SampleWidth = 10;
+var Style, ListBottom: Integer; Glyphs: TGlyphBank; Lines: TScreenText;
+    SampleScreen: UConfig.TScreen; Foreground, Background: TColor;
+begin
+  if not Assigned(MiscBarPreviewGroup) or not Assigned(MiscBarPreview) then Exit;
+  Style := MiscListBox.ItemIndex - 10;
+  ListBottom := Label34.Top;
+  if (Style < 0) or (Style > 5) then
+  begin
+    MiscBarPreviewGroup.Visible := False;
+    MiscListBox.Height := Max(1, ListBottom - MiscListBox.Top);
+    Exit;
+  end;
+  MiscBarPreviewGroup.SetBounds(MiscListBox.Left,
+    ListBottom - MiscBarPreviewGroup.Height - Scale96ToForm(4),
+    MiscListBox.Width, MiscBarPreviewGroup.Height);
+  MiscListBox.Height := Max(1, MiscBarPreviewGroup.Top - MiscListBox.Top - Scale96ToForm(4));
+  MiscBarPreviewGroup.Visible := True;
+  MiscBarSampleLabel.Caption := Format('Sample %d%%', [MiscBarSampleSlider.Position]);
+  SampleScreen := Default(UConfig.TScreen);
+  SampleScreen.line[1].noscroll := True;
+  Lines[1] := BuildBarSample(Style, MiscBarSampleSlider.Position, SampleWidth, Glyphs);
+  GetPreviewColors(Foreground, Background);
+  MiscBarPreview.UpdateFrame(Lines, SampleScreen, Glyphs, SampleWidth, 1, 200,
+    Foreground, Background, False, True);
+end;
+
+procedure TSetupForm.MiscSelectionChanged(Sender: TObject; User: Boolean);
+begin
+  if User then MiscListBoxClick(Sender)
+  else UpdateMiscBarPreview(Sender);
+end;
+
+procedure TSetupForm.PreviewRefreshPluginsClick(Sender: TObject);
+var
+  PreviousCursor: TCursor;
+begin
+  PreviousCursor := Screen.Cursor;
+  PreviewTimer.Enabled := False;
+  PreviewRefreshButton.Enabled := False;
+  Screen.Cursor := crHourGlass;
+  try
+    PreviewInfoLabel.Caption := 'Refreshing plugin data...';
+    PreviewGroup.Refresh;
+    PreviewTimerTick(PreviewRefreshButton);
+  finally
+    Screen.Cursor := PreviousCursor;
+    PreviewRefreshButton.Enabled := True;
+    PreviewTimer.Enabled := True;
+  end;
+end;
+
+procedure TSetupForm.LayoutLCDConnection;
+var
+  Measure: TBitmap;
+  TextBounds: TRect;
+  Text: UnicodeString;
+
+  function WrappedHeight(LabelControl: TLabel): Integer;
+  begin
+    Measure.Canvas.Font.Assign(LabelControl.Font);
+    Text := UTF8Decode(LabelControl.Caption);
+    TextBounds := Rect(0, 0, Max(1, LabelControl.Width), 0);
+    Windows.DrawTextW(Measure.Canvas.Handle, PWideChar(Text), Length(Text),
+      TextBounds, DT_CALCRECT or DT_WORDBREAK or DT_NOPREFIX);
+    Result := Max(Measure.Canvas.TextHeight('Ag'), TextBounds.Bottom - TextBounds.Top);
+  end;
+
+begin
+  if not Assigned(UsageLabel) or not Assigned(IDLabel) then Exit;
+  Measure := TBitmap.Create;
+  try
+    IDLabel.Height := WrappedHeight(IDLabel);
+    Label14.Top := IDLabel.Top + IDLabel.Height + 9;
+    ComPortsButton.SetBounds(GroupBox5.ClientWidth - ComPortsButton.Width - 8,
+      Label14.Top - 5, ComPortsButton.Width, ComPortsButton.Height);
+    ParametersEdit.Top := Label14.Top + 23;
+    UsageLabel.Top := ParametersEdit.Top + ParametersEdit.Height + 10;
+    UsageLabel.Height := WrappedHeight(UsageLabel);
+    GroupBox5.Height := UsageLabel.Top + UsageLabel.Height +
+      (GroupBox5.Height - GroupBox5.ClientHeight) + 10;
+  finally
+    Measure.Free;
+  end;
+  if Assigned(GroupBox13) then
+    GroupBox13.SetBounds(GroupBox5.Left, GroupBox5.Top + GroupBox5.Height + 8,
+      GroupBox5.Width, 124);
+end;
+
+procedure TSetupForm.LayoutOtherTabs;
+var
+  LeftWidth, RightLeft, RightWidth, TotalWidth: Integer;
+
+  procedure Columns(Page: TTabSheet);
+  begin
+    TotalWidth := Page.ClientWidth;
+    LeftWidth := Max(290, (TotalWidth - 18) div 2);
+    RightLeft := 12 + LeftWidth;
+    RightWidth := Max(290, TotalWidth - RightLeft - 6);
+  end;
+
+begin
+  if not Assigned(InfoStatusGroup) or not Assigned(StorageStringGrid) then Exit;
+
+  Columns(TabSheet2);
+  LeftWidth := Max(290, (TotalWidth - 18) * 55 div 100);
+  RightLeft := 12 + LeftWidth;
+  RightWidth := TotalWidth - RightLeft - 6;
+  if RightWidth < 250 then
+  begin
+    RightWidth := 250;
+    LeftWidth := TotalWidth - RightWidth - 18;
+    RightLeft := 12 + LeftWidth;
+  end;
+  GroupBox5.SetBounds(6, 8, LeftWidth, GroupBox5.Height);
+  LayoutLCDConnection;
+  LCDOutputGroup.SetBounds(RightLeft, 8, RightWidth, 161);
+  GroupBox1.SetBounds(RightLeft, 177, RightWidth, 58);
+
+  Columns(MyTabSheet);
+  ProgramSettingsGroupBox.SetBounds(6, 8, LeftWidth, 132);
+  GroupBox2.SetBounds(6, 148, LeftWidth, 145);
+  WindowBehaviorGroup.SetBounds(6, 301, LeftWidth, 164);
+  GroupBox14.SetBounds(RightLeft, 8, RightWidth, 234);
+  GroupBox4.SetBounds(RightLeft, 250, RightWidth, 100);
+  GroupBox16.SetBounds(RightLeft, 358, RightWidth, 155);
+
+  Columns(StartupTabSheet);
+  GroupBox7.SetBounds(6, 8, LeftWidth, 138);
+  GroupBox8.SetBounds(RightLeft, 8, RightWidth, 138);
+  ShutdownMessageGroup.SetBounds(6, 154, TotalWidth - 12,
+    Max(90, Min(60 + EnsureRange(LineCount, 1, MaxLines) * 24,
+      StartupTabSheet.ClientHeight - 160)));
+
+  Columns(TabSheet1);
+  RemoteListenerGroup.SetBounds(6, 8, LeftWidth, 170);
+  RemoteSecurityGroup.SetBounds(RightLeft, 8, RightWidth, 222);
+  RemoteNoticeGroup.SetBounds(6, 238, TotalWidth - 12, 104);
+
+  TotalWidth := InfoTabSheet.ClientWidth;
+  LeftWidth := Max(346, (TotalWidth - 18) * 3 div 5);
+  GroupBox6.SetBounds(6, 8, LeftWidth, Max(300, InfoTabSheet.ClientHeight - 16));
+  InfoStatusGroup.SetBounds(12 + LeftWidth, 8, TotalWidth - LeftWidth - 18, 130);
+  StorageStringGrid.ColWidths[1] := Max(100, StorageStringGrid.ClientWidth -
+    StorageStringGrid.ColWidths[0] - 4);
+end;
+
 procedure TSetupForm.MainPageControlResize(Sender: TObject);
 begin
+  LayoutScreenSections;
+  LayoutOtherTabs;
   MainPageControl.Invalidate;
 end;
 
@@ -1259,26 +1865,22 @@ begin
   ShellExecute(0, Nil, pchar('plugins'), Nil, Nil, SW_NORMAL);
 end;
 
-procedure TSetupForm.PerfSettingsIndexComboBoxChange(Sender: TObject);
-var
-  itemindex: integer;
+destructor TSetupForm.Destroy;
 begin
+  PerfLoading := True;
+  if Assigned(PerfSampleTimer) then PerfSampleTimer.Enabled := False;
+  FreeAndNil(PerfSampler);
+  if Assigned(PluginStatusTimer) then PluginStatusTimer.Enabled := False;
+  FreeAndNil(FHiddenPlugins);
+  FreeAndNil(FPluginKinds);
+  FreeAndNil(DraftDriverParameters);
+  inherited Destroy;
+end;
 
-  itemindex := PerfCountersListBox.Items.IndexOf(config.PerfSettings[PerfSettingsIndexComboBox.ItemIndex+1].PerfObject);
-  PerfCountersListBox.ItemIndex := itemindex;
-
-  if itemindex >= 0 then
-    PerfCountersListBoxClick(Sender);
-
-  itemindex := CountersComboBox.Items.IndexOf(config.PerfSettings[PerfSettingsIndexComboBox.ItemIndex+1].Counter);
-  CountersComboBox.ItemIndex := itemindex;
-
-  itemindex := InstancesComboBox.Items.IndexOf(config.PerfSettings[PerfSettingsIndexComboBox.ItemIndex+1].Instance);
-  InstancesComboBox.ItemIndex := itemindex;
-
-  FormatComboBox.ItemIndex := config.PerfSettings[PerfSettingsIndexComboBox.ItemIndex+1].Format;
-  ScalingComboBox.ItemIndex := config.PerfSettings[PerfSettingsIndexComboBox.ItemIndex+1].Scaling;
-  VariableEdit.Caption := '$Perf('+inttostr(PerfSettingsIndexComboBox.ItemIndex+1)+')';
+function TSetupForm.SelectedDriverName: String;
+begin
+  if DisplayPluginList.ItemIndex > 0 then Result := DisplayPluginList.Text
+  else Result := '';
 end;
 
 procedure TSetupForm.LoadHint(DisplayDLLName: string);
@@ -1295,14 +1897,14 @@ begin
   begin
     try
       MyDLL := LoadLibrary(PChar(DisplayDLLName));
-      if GetLastError = 193 then
+      if (MyDLL = 0) and (GetLastError = 193) then
       {$IF Defined(CPUX64)}
         IDLabel.Caption := 'Warning: 32 bit DLL is not compatible!';
       {$ELSEIF Defined(CPUX86)}
         IDLabel.Caption := 'Warning: 64 bit DLL is not compatible!';
       {$IFEND}
-      if not (MyDll = 0) then
-      begin
+      if MyDLL <> 0 then
+      try
         UsageFunc := GetProcAddress(MyDLL, PChar('DISPLAYDLL_Usage'));
         if assigned(UsageFunc) then
           UsageLabel.Caption := string(UsageFunc);
@@ -1314,6 +1916,7 @@ begin
         if assigned(UsageFunc) then
           ParametersEdit.Text := string(UsageFunc);
 
+      finally
         FreeLibrary(MyDLL);
       end;
     except
@@ -1323,7 +1926,10 @@ begin
 end;
 
 procedure TSetupForm.FormShow(Sender: TObject);
+var
+  Anchor: TCustomForm;
 begin
+  UpdateScreenFilterIndicator;
   {$IFDEF STANDALONESETUP}
   MultiInstanceTabSheet.TabVisible := true;
   SetupForm.BorderIcons := [biSystemMenu,biMinimize];
@@ -1339,7 +1945,18 @@ begin
   if not FileExists(ConfigFileName) then
   exitprocess(1);
   {$ENDIF}
+  Anchor := nil;
+  if Owner is TCustomForm then Anchor := TCustomForm(Owner);
+  RestoreWindowBounds(Self, Anchor, config.SettingsFormPosLeft,
+    config.SettingsFormPosTop, config.SettingsFormPosWidth, config.SettingsFormPosHeight);
   LoadSettings(Sender);
+  if Assigned(PluginStatusTimer) then PluginStatusTimer.Enabled := LeftPageControl.ActivePage = PluginsTabSheet;
+  {$IFNDEF STANDALONESETUP}
+  LCDSmartieDisplayForm.EnableActionLogDuringSetup;
+  {$ENDIF}
+  PreviewSignature := '';
+  PreviewTimer.Enabled := True;
+  PreviewTimerTick(PreviewTimer);
 
   { The below is commented out as it is reading/writing directly to the device.
     We need to know more details so we can move it in to the lcd code.
@@ -1400,25 +2017,12 @@ begin
   end;
 
     config := TConfig.Create(ConfigFileName);
-    Caption := ConfigFileName;
+    Caption := ConfigFileName + ' - ' + LimboDevEdition;
     MiCurrentConfigLabel.Caption := ConfigFileName;
-    if (config.load() = false) then
+    if not config.load() then
     begin
-      if FileExists(ConfigFileName) then
-      begin
-        showmessage('Fatal Error:  Failed to load configuration ('+ConfigFileName+')');
-        exitprocess(1);
-      end;
-      hConfig := FileCreate(ConfigFileName); // create empty config
-      If hConfig=-1 then
-      begin
-        FileClose(hConfig);
-        showmessage('Configuration file ('+ConfigFileName+') could not be created');
-        exitprocess(1);
-      end;
-      FileClose(hConfig);
-      config.load(); // Load default values for empty config
-      config.save(); // save default values
+      ShowMessage('Could not load ' + config.filename + LineEnding + config.LoadError);
+      ExitProcess(1);
     end;
   {$ENDIF}
 end;
@@ -1430,7 +2034,6 @@ var
   NetStat: TNetworkStatistics;
   WinampStat: TWinampStat;
   i: integer;
-  ActOpr: string;
 begin
   AppendConfigNameCheckBox.Checked := config.AppendConfigName;
   CustomTitleTIEdit1.Text := config.MainFormCaption;
@@ -1450,61 +2053,62 @@ begin
   end;
   EnableSnappingCheckBox.Checked := config.Snapping;
 
-  SetupForm.Top := config.SettingsFormPosTop;
-  SetupForm.Left := config.SettingsFormPosLeft;
-  SetupForm.Height := config.SettingsFormPosHeight;
-  SetupForm.Width := config.SettingsFormPosWidth;
-
   MainPageControl.ActivePage := ScreensTabSheet;
   {$ENDIF}
 
   GameServerEdit.Text := config.gameServer[1, 1];
 
   ActionsStringGrid.DragMode := dmManual;
-  ActionsStringGrid.colcount := 8;
-  ActionsStringGrid.rowcount := 1; // leave one for the header row
-
-  // setup grid column widths
-  ActionsStringGrid.ColWidths[0] := config.ActionIndexCol;
-  ActionsStringGrid.ColWidths[1] := config.ActionIfCol;
-  ActionsStringGrid.ColWidths[2] := config.ActionVariableCol;
-  ActionsStringGrid.ColWidths[3] := config.ActionIsCol;
-  ActionsStringGrid.ColWidths[4] := config.ActionValueCol;
-  ActionsStringGrid.ColWidths[5] := config.ActionThenCol;
-  ActionsStringGrid.ColWidths[6] := config.ActionActionCol;
-  ActionsStringGrid.ColWidths[7] := config.ActionEnabledCol;
-  // Populate the grid
+  ActionsStringGrid.ColCount := 9;
+  ActionsStringGrid.RowCount := 1;
+  ActionsStringGrid.EditorMode := False;
+  RunActionsWhileOpen.Checked := False;
+  ActionMonitor := Default(TActionEvaluations);
+  ActionsStringGrid.Cells[0, 0] := '#';
+  ActionsStringGrid.Cells[ActionVariableColumn, 0] := 'Variable';
+  ActionsStringGrid.Cells[ActionLiveColumn, 0] := 'Live value';
+  ActionsStringGrid.Cells[ActionOperatorColumn, 0] := 'Is';
+  ActionsStringGrid.Cells[ActionTargetColumn, 0] := 'Target';
+  ActionsStringGrid.Cells[ActionModeColumn, 0] := 'Compare';
+  ActionsStringGrid.Cells[ActionStateColumn, 0] := 'Condition';
+  ActionsStringGrid.Cells[ActionCommandColumn, 0] := 'Action';
+  ActionsStringGrid.Cells[ActionEnabledColumn, 0] := 'Enabled';
+  ActionsStringGrid.ColWidths[0] := EnsureRange(config.ActionIndexCol, 28, 60);
+  ActionsStringGrid.ColWidths[ActionVariableColumn] := EnsureRange(config.ActionVariableCol, 115, 360);
+  ActionsStringGrid.ColWidths[ActionLiveColumn] := EnsureRange(config.ActionLiveValueCol, 80, 320);
+  ActionsStringGrid.ColWidths[ActionOperatorColumn] := EnsureRange(config.ActionIsCol, 40, 65);
+  ActionsStringGrid.ColWidths[ActionTargetColumn] := EnsureRange(config.ActionValueCol, 64, 250);
+  ActionsStringGrid.ColWidths[ActionModeColumn] := EnsureRange(config.ActionCompareCol, 74, 120);
+  ActionsStringGrid.ColWidths[ActionStateColumn] := EnsureRange(config.ActionStateCol, 110, 250);
+  ActionsStringGrid.ColWidths[ActionCommandColumn] := EnsureRange(config.ActionActionCol, 110, 360);
+  ActionsStringGrid.ColWidths[ActionEnabledColumn] := EnsureRange(config.ActionEnabledCol, 60, 100);
   for i := 1 to config.totalactions do
   begin
     ActionsStringGrid.RowCount := ActionsStringGrid.RowCount + 1;
-    ActionsStringGrid.Cells[1, ActionsStringGrid.RowCount - 1] := 'if';
-    ActionsStringGrid.Cells[2, ActionsStringGrid.RowCount - 1] := config.actionsArray[i, 1];
-    case (StrToInt(config.actionsArray[i, 2])) of
-      0: ActOpr := '>';
-      1: ActOpr := '<';
-      2: ActOpr := '=';
-      3: ActOpr := '<=';
-      4: ActOpr := '>=';
-      else
-        ActOpr := '<>';
-    end;
-    ActionsStringGrid.Cells[3, ActionsStringGrid.RowCount - 1] := ActOpr;
-    ActionsStringGrid.Cells[4, ActionsStringGrid.RowCount - 1] := config.actionsArray[i, 3];
-    ActionsStringGrid.Cells[5, ActionsStringGrid.RowCount - 1] := 'then';
-    ActionsStringGrid.Cells[6, ActionsStringGrid.RowCount - 1] := config.actionsArray[i, 4];
-    ActionsStringGrid.Cells[7, ActionsStringGrid.RowCount - 1] := config.actionsArray[i, 5];
+    ActionsStringGrid.Cells[ActionVariableColumn, i] := config.actionsArray[i, 1];
+    ActionsStringGrid.Cells[ActionOperatorColumn, i] := ActionOperator(config.actionsArray[i, 2]);
+    ActionsStringGrid.Cells[ActionTargetColumn, i] := config.actionsArray[i, 3];
+    ActionsStringGrid.Cells[ActionModeColumn, i] := ActionMode(config.actionsArray[i, 6]);
+    ActionsStringGrid.Cells[ActionCommandColumn, i] := config.actionsArray[i, 4];
+    ActionsStringGrid.Cells[ActionEnabledColumn, i] := config.actionsArray[i, 5];
   end;
-  //ActionsStringGrid.DeleteRow(config.totalactions);
+  UpdateActionMoveButtons;
 
   ScreenSpinEdit.MaxValue := MaxScreens;
 
-  // load curent screen into setup form
-  {$IFNDEF STANDALONESETUP}
-  ScreenSpinEdit.Value := LCDSmartieDisplayForm.activeScreen;
-  LoadScreen(LCDSmartieDisplayForm.activeScreen);
-  {$ELSE}
-  LoadScreen(1);
-  {$ENDIF}
+  // Initialize the edited screen even if the spin edit already displays its number.
+  ScreenSpinEdit.OnChange := nil;
+  try
+    {$IFNDEF STANDALONESETUP}
+    CurrentScreen := EnsureRange(LCDSmartieDisplayForm.activeScreen, 1, MaxScreens);
+    {$ELSE}
+    CurrentScreen := 1;
+    {$ENDIF}
+    ScreenSpinEdit.Value := CurrentScreen;
+    LoadScreen(CurrentScreen);
+  finally
+    ScreenSpinEdit.OnChange := ScreenSpinEditChange;
+  end;
   ProgramRefreshIntervalSpinEdit.Value := config.refreshRate;
   WinampLocationEdit.Text := config.winampLocation;
   ColorSchemeComboBox.ItemIndex := config.colorOption;
@@ -1526,11 +2130,10 @@ begin
   StartAsAdminCheckBox.Checked := config.bStartAsAdmin;
   UseTaskSchedulerCheckBox.Checked := config.bUseTaskScheduler;
   EmulateLCDCheckbox.Checked := config.EmulateLCD;
+  DoubleMainWindowCheckBox.Checked := config.DoubleMainWindowSize;
   HideOnStartup.Checked := config.bHideOnStartup;
-  ShutdownEdit1.Text := config.ShutdownMessage[1];
-  ShutdownEdit2.Text := config.ShutdownMessage[2];
-  ShutdownEdit3.Text := config.ShutdownMessage[3];
-  ShutdownEdit4.Text := config.ShutdownMessage[4];
+  for Loop := 1 to MaxLines do
+    ShutdownEditArray[Loop].Text := config.ShutdownMessage[Loop];
 
   WebProxyServerEdit.Text := config.httpProxy;
   WebProxyPortEdit.Text := IntToStr(config.httpProxyPort);
@@ -1570,6 +2173,12 @@ begin
   ContrastTrackBar.position := config.DLL_contrast;
   BrightnessTrackBar.position := config.DLL_brightness;
 
+  if not Assigned(DraftDriverParameters) then DraftDriverParameters := TStringList.Create;
+  DraftDriverParameters.Assign(config.DriverParameters);
+  RememberDriverParameters(DraftDriverParameters, config.DisplayDLLName, config.DisplayDLLParameters);
+  EditingDriverName := '';
+  LoadingDrivers := True;
+  try
   DisplayPluginList.Items.Clear;
   DisplayPluginList.Items.Add('None');
   DLLPath := extractfilepath(ParamStr(0)) + 'displays\';
@@ -1589,8 +2198,12 @@ begin
     end;
   end;
 
+  if (config.DisplayDLLName <> '') and (DisplayPluginList.ItemIndex = 0) then
+    DisplayPluginList.ItemIndex := DisplayPluginList.Items.Add(config.DisplayDLLName);
+  finally
+    LoadingDrivers := False;
+  end;
   DisplayPluginListChange(Sender);
-  ParametersEdit.Text := config.DisplayDLLParameters; // set our original parameters back
 
   RandomizeScreensCheckBox.Checked := config.randomScreens;
   GamestatsRefreshTimeSpinEdit.Value := config.gameRefresh;
@@ -1667,6 +2280,7 @@ begin
   ExceptionTextEdit.Text := config.ExceptionText;
 
   VariableEdit.Text := NoVariable;
+  RefreshPerfSlots;
 end;
 
 procedure TSetupForm.ActionsStringGridSelectEditor(Sender: TObject;
@@ -1689,23 +2303,30 @@ var
     'HTTPPost(URL,Key1=Data1,Key2=Data2,...)', 'ActionAfterSecs(Action, seconds)', 'ActionAndDisable(Action)', 'EnableAction(ActionIndex, enabled 1/0)',
     'ChangeColor(Red,Green,Blue)(0-255)');
 begin
-  if aCol = 3 then
+  if aCol = ActionOperatorColumn then
   begin
     Editor := ActionsStringGrid.EditorByStyle(cbsPickList);
     TPickListCellEditor(Editor).Items.CommaText := '=,<,>,<=,>=,<>';
   end;
-  if aCol = 6 then
+  if aCol = ActionCommandColumn then
   begin
     Editor := ActionsStringGrid.EditorByStyle(cbsPickList);
     TPickListCellEditor(Editor).Items.SetStrings(items);
     TPickListCellEditor(Editor).AutoComplete := true;
     TPickListCellEditor(Editor).AutoDropDown:=true;
   end;
-  if aCol = 7 then
+  if aCol = ActionEnabledColumn then
   begin
     Editor := ActionsStringGrid.EditorByStyle(cbsPickList);
     TPickListCellEditor(Editor).Items.CommaText := 'True, False';
   end;
+  if aCol = ActionModeColumn then
+  begin
+    Editor := ActionsStringGrid.EditorByStyle(cbsPickList);
+    TPickListCellEditor(Editor).Items.CommaText := 'Auto,Number,Text';
+  end;
+  if (aRow = 0) or (aCol = 0) or (aCol = ActionLiveColumn) or
+    (aCol = ActionStateColumn) then Editor := nil;
 end;
 
 procedure TSetupForm.ActionsStringGridMouseDown(Sender: TObject;
@@ -1714,13 +2335,13 @@ var
   pnt: TPoint;
 begin
   ActionsStringGrid.MouseToCell(X, Y, SourceCol, SourceRow);
-  ActionsStringGrid.Row := SourceRow;
+  if SourceRow > 0 then ActionsStringGrid.Row := SourceRow;
   if button = mbRight then
   begin
     if GetCursorPos(pnt) then
     ActionsExportImportPoup.Popup(pnt.X, pnt.Y);
   end
-  else if SourceRow > 0 then
+  else if (SourceRow > 0) and (SourceCol = 0) then
     ActionsStringGrid.BeginDrag(False, 4);
 end;
 
@@ -1730,7 +2351,7 @@ procedure TSetupForm.ActionsStringGridDragOver(Sender, Source: TObject; X,
   CurrentCol, CurrentRow: integer;
 begin
   ActionsStringGrid.MouseToCell(X, Y, CurrentCol, CurrentRow);
-  Accept := (Sender = Source);
+  Accept := (Sender = Source) and (SourceRow > 0) and (CurrentRow > 0);
 end;
 
 procedure TSetupForm.ActionsStringGridDragDrop(Sender, Source: TObject; X,
@@ -1739,17 +2360,166 @@ var
   DestCol, DestRow: Integer;
 begin
   ActionsStringGrid.MouseToCell(X, Y, DestCol, DestRow);
-  if DestRow > 0 then
-    ActionsStringGrid.MoveColRow(false, SourceRow, DestRow);
+  if DestRow > 0 then MoveActionRow(SourceRow, DestRow);
 end;
 
 procedure TSetupForm.ActionsStringGridSelection(Sender: TObject; aCol, aRow: integer);
 begin
-  if (aCol = 0) or (aCol = 1) or (aCol = 5) then
-    ActionsStringGrid.Options := ActionsStringGrid.Options - [goEditing];
+  if (aRow > 0) and (aCol in [ActionVariableColumn, ActionOperatorColumn,
+    ActionTargetColumn, ActionModeColumn, ActionCommandColumn, ActionEnabledColumn]) then
+    ActionsStringGrid.Options := ActionsStringGrid.Options + [goEditing]
+  else ActionsStringGrid.Options := ActionsStringGrid.Options - [goEditing];
+  UpdateActionDetails;
+  UpdateActionMoveButtons;
+end;
 
-  if (aCol = 2) or (aCol = 3) or (aCol = 4) or (aCol = 6) or (aCol = 7)then
-    ActionsStringGrid.Options := ActionsStringGrid.Options + [goEditing];
+procedure TSetupForm.ActionsStringGridPrepareCanvas(Sender: TObject; aCol, aRow: Integer;
+  aState: TGridDrawState);
+var StateText: String;
+begin
+  if aRow = 0 then Exit;
+  if aCol = ActionLiveColumn then
+  begin
+    ActionsStringGrid.Canvas.Brush.Color := $00F5E9DD;
+    ActionsStringGrid.Canvas.Font.Color := $00604010;
+  end
+  else if aCol = ActionStateColumn then
+  begin
+    StateText := ActionsStringGrid.Cells[aCol, aRow];
+    if StateText = 'Met - just fired' then
+    begin
+      ActionsStringGrid.Canvas.Brush.Color := $0091E8AA;
+      ActionsStringGrid.Canvas.Font.Color := $00005014;
+      ActionsStringGrid.Canvas.Font.Style := [fsBold];
+    end
+    else if StateText = 'Cleared after firing' then
+    begin
+      ActionsStringGrid.Canvas.Brush.Color := $00D7EEFF;
+      ActionsStringGrid.Canvas.Font.Color := $0000759A;
+      ActionsStringGrid.Canvas.Font.Style := [fsBold];
+    end
+    else if Pos('Error', StateText) > 0 then
+    begin
+      ActionsStringGrid.Canvas.Brush.Color := $00E1D9FF;
+      ActionsStringGrid.Canvas.Font.Color := clMaroon;
+    end
+    else if Pos('Met', StateText) > 0 then
+    begin
+      ActionsStringGrid.Canvas.Brush.Color := $00D8F3DE;
+      ActionsStringGrid.Canvas.Font.Color := $00006020;
+    end
+    else
+    begin
+      ActionsStringGrid.Canvas.Brush.Color := $00EEEEEE;
+      ActionsStringGrid.Canvas.Font.Color := clGrayText;
+    end;
+  end;
+end;
+
+function TSetupForm.GridActionSignature(Row: Integer): String;
+begin
+  Result := ActionSignature(ActionsStringGrid.Cells[ActionVariableColumn, Row],
+    ActionOperatorCode(ActionsStringGrid.Cells[ActionOperatorColumn, Row]),
+    ActionsStringGrid.Cells[ActionTargetColumn, Row], ActionsStringGrid.Cells[ActionCommandColumn, Row],
+    ActionsStringGrid.Cells[ActionModeColumn, Row]);
+end;
+
+procedure TSetupForm.UpdateActionDetails;
+var Row: Integer; Evaluation: TActionEvaluation;
+begin
+  if not Assigned(ActionDetailsLabel) or not Assigned(ActionsStringGrid) then Exit;
+  Row := ActionsStringGrid.Row;
+  if (Row < 1) or (Row > MaxActions) or (Row >= ActionsStringGrid.RowCount) then
+  begin
+    ActionDetailsLabel.Caption := 'Select a rule to inspect its evaluated value.';
+    Exit;
+  end;
+  Evaluation := ActionMonitor[Row];
+  if Evaluation.Error <> '' then
+    ActionDetailsLabel.Caption := Format('Rule %d - %s', [Row, Evaluation.Error])
+  else if Evaluation.Evaluated then
+  begin
+    ActionDetailsLabel.Caption := Format('Rule %d - %s comparison: actual "%s" %s target "%s"',
+      [Row, Evaluation.ModeUsed, Evaluation.Value, ActionsStringGrid.Cells[ActionOperatorColumn, Row],
+      ActionsStringGrid.Cells[ActionTargetColumn, Row]]);
+    if Evaluation.Matched then ActionDetailsLabel.Caption := ActionDetailsLabel.Caption + ' | Met'
+    else ActionDetailsLabel.Caption := ActionDetailsLabel.Caption + ' | Not met';
+    if Evaluation.LastFired > 0 then ActionDetailsLabel.Caption := ActionDetailsLabel.Caption +
+      ' | Last fired ' + FormatDateTime('hh:nn:ss', Evaluation.LastFired);
+  end
+  else ActionDetailsLabel.Caption := 'Enter a variable, comparison and action to evaluate this rule.';
+  ActionDetailsLabel.Hint := ActionDetailsLabel.Caption;
+end;
+
+procedure TSetupForm.RefreshActionMonitor(const AppliedResults: TActionEvaluations; Executing: Boolean);
+var
+  Row: Integer;
+  Evaluation: TActionEvaluation;
+  Signature, Variable, Code, Value, Diagnostic, StateText: String;
+  Applied, Enabled: Boolean;
+  procedure SetCell(Column: Integer; const Text: String);
+  begin
+    if ActionsStringGrid.Cells[Column, Row] <> Text then ActionsStringGrid.Cells[Column, Row] := Text;
+  end;
+begin
+  if not Visible or (MainPageControl.ActivePage <> ActionsTabSheet) then Exit;
+  {$IFNDEF STANDALONESETUP}
+  if not Assigned(LCDSmartieDisplayForm.Data) then Exit;
+  for Row := 1 to Min(MaxActions, ActionsStringGrid.RowCount - 1) do
+  begin
+    Evaluation := Default(TActionEvaluation);
+    Variable := ActionsStringGrid.Cells[ActionVariableColumn, Row];
+    Code := ActionOperatorCode(ActionsStringGrid.Cells[ActionOperatorColumn, Row]);
+    Signature := GridActionSignature(Row);
+    Enabled := not SameText(ActionsStringGrid.Cells[ActionEnabledColumn, Row], 'False');
+    Applied := Executing and (Row <= config.totalactions) and
+      (AppliedResults[Row].Signature = Signature) and
+      SameText(ActionsStringGrid.Cells[ActionEnabledColumn, Row], config.actionsArray[Row, 5]);
+    if (Variable = '') or (Code = '') then
+      StateText := 'Incomplete'
+    else
+    begin
+      if Applied and AppliedResults[Row].Evaluated then Evaluation := AppliedResults[Row]
+      else
+      begin
+        LCDSmartieDisplayForm.Data.EvaluateActionValue(Variable, True, Value, Diagnostic);
+        if Diagnostic <> '' then
+        begin
+          Evaluation.Evaluated := True;
+          Evaluation.Value := Value;
+          Evaluation.Error := Diagnostic;
+        end
+        else CompareActionValues(Value, ActionsStringGrid.Cells[ActionTargetColumn, Row],
+          Code, ActionsStringGrid.Cells[ActionModeColumn, Row], Evaluation);
+      end;
+      if Evaluation.Error <> '' then StateText := 'Error'
+      else if not Enabled then StateText := 'Disabled'
+      else if Applied and (Evaluation.LastFired > 0) and (SecondsBetween(Now, Evaluation.LastFired) < 5) then
+      begin
+        if Evaluation.Matched then StateText := 'Met - just fired'
+        else StateText := 'Cleared after firing';
+      end
+      else if Evaluation.Matched then StateText := 'Met (' + Evaluation.ModeUsed + ')'
+      else StateText := 'Not met (' + Evaluation.ModeUsed + ')';
+      if Executing and not Applied and Enabled and (Evaluation.Error = '') then StateText := 'Draft: ' + StateText;
+    end;
+    ActionMonitor[Row] := Evaluation;
+    if Evaluation.Error <> '' then SetCell(ActionLiveColumn, Evaluation.Error)
+    else SetCell(ActionLiveColumn, Evaluation.Value);
+    SetCell(ActionStateColumn, StateText);
+  end;
+  UpdateActionDetails;
+  {$ENDIF}
+end;
+
+procedure TSetupForm.SyncAppliedActionEnabled(Index: Integer; const Previous, Current: String);
+begin
+  if (Index < 1) or (Index >= ActionsStringGrid.RowCount) then Exit;
+  if (GridActionSignature(Index) = ActionSignature(config.actionsArray[Index, 1],
+      config.actionsArray[Index, 2], config.actionsArray[Index, 3], config.actionsArray[Index, 4],
+      config.actionsArray[Index, 6])) and
+    SameText(ActionsStringGrid.Cells[ActionEnabledColumn, Index], Previous) then
+    ActionsStringGrid.Cells[ActionEnabledColumn, Index] := Current;
 end;
 
 procedure TSetupForm.BitBtn4Click(Sender: TObject);
@@ -1786,46 +2556,76 @@ end;
 
 procedure TSetupForm.ComPortsButtonClick(Sender: TObject);
 var
-  i: integer;
-  reg: tregistry;
-  portnames: TStringList;
-  ports: string;
-  aProcess: TProcess;
-  lists: TStringList;
+  DeviceBuffer: array of WideChar;
+  DeviceName: PWideChar;
+  Name: string;
+  SerialPorts, ParallelPorts: TStringList;
+  Count, ErrorCode: DWORD;
+  PortNumber: Integer;
 begin
-  // List Parallel ports
-  aProcess := TProcess.Create(nil);
-  aProcess.Executable := 'WMIC';
-  aProcess.Parameters.Add('/namespace:\\root\cimv2');
-  aProcess.Parameters.Add('path');
-  aProcess.Parameters.Add('Win32_ParallelPort');
-  aProcess.Parameters.Add('get');
-  aProcess.Parameters.Add('caption');
-  aProcess.Options := aProcess.Options + [poWaitOnExit, poUsePipes, poNoConsole];
-  aProcess.Execute;
-  lists := TStringList.Create;
-  lists.LoadFromStream(aProcess.Output);
-  aProcess.Free;
-  ports := 'Parallel ports:' + #13#10;
-  for i := 1 to lists.Count - 1 do
-    ports := ports + lists[i] + #13#10;
+  SerialPorts := TStringList.Create;
+  ParallelPorts := TStringList.Create;
+  try
+    SetLength(DeviceBuffer, 4096);
+    repeat
+      Count := QueryDosDeviceW(nil, @DeviceBuffer[0], Length(DeviceBuffer));
+      if Count <> 0 then
+        Break;
+      ErrorCode := GetLastError;
+      if ErrorCode <> ERROR_INSUFFICIENT_BUFFER then
+      begin
+        ShowMessage('Unable to list ports. Windows error ' +
+          IntToStr(ErrorCode) + ': ' + SysErrorMessage(ErrorCode));
+        Exit;
+      end;
+      SetLength(DeviceBuffer, Length(DeviceBuffer) * 2);
+    until False;
 
-  ports := ports + 'Serial ports:' + #13#10;
+    SerialPorts.Sorted := True;
+    SerialPorts.Duplicates := dupIgnore;
+    ParallelPorts.Sorted := True;
+    ParallelPorts.Duplicates := dupIgnore;
+    DeviceName := @DeviceBuffer[0];
+    while DeviceName^ <> #0 do
+    begin
+      Name := UpperCase(UTF8Encode(WideString(DeviceName)));
+      if TryStrToInt(Copy(Name, 4, MaxInt), PortNumber) and
+        (PortNumber > 0) and (Copy(Name, 4, MaxInt) = IntToStr(PortNumber)) then
+      begin
+        if Copy(Name, 1, 3) = 'COM' then
+          SerialPorts.Add(Name)
+        else if Copy(Name, 1, 3) = 'LPT' then
+          ParallelPorts.Add(Name);
+      end;
+      Inc(DeviceName, Length(WideString(DeviceName)) + 1);
+    end;
 
-  // really should try..except this
-  portnames := TStringList.Create;
-  Reg := TRegistry.Create;
-  Reg.RootKey := HKEY_LOCAL_MACHINE;
-  if Reg.OpenKeyReadOnly('HARDWARE\DEVICEMAP\SERIALCOMM') then
-    reg.GetValueNames(portnames);
-  for i := 0 to portnames.Count - 1 do
-    ports := ports + portnames[i] + ' ' + (reg.ReadString(portnames[i])) + #13#10;
-  ShowMessage(ports);
-  Reg.Free;
+    if SerialPorts.Count = 0 then
+      SerialPorts.Add('No COM ports found.');
+    if ParallelPorts.Count = 0 then
+      ParallelPorts.Add('No LPT ports found.');
+    ShowMessage('Serial ports:' + LineEnding + SerialPorts.Text +
+      LineEnding + 'Parallel ports:' + LineEnding + ParallelPorts.Text);
+  finally
+    ParallelPorts.Free;
+    SerialPorts.Free;
+  end;
 end;
 
 procedure TSetupForm.FormClose(Sender: TObject; var CloseAction: TCloseAction);
+var
+  Line: Integer;
 begin
+  if Assigned(PreviewTimer) then PreviewTimer.Enabled := False;
+  if Assigned(PerfSampleTimer) then PerfSampleTimer.Enabled := False;
+  if Assigned(PluginStatusTimer) then PluginStatusTimer.Enabled := False;
+  if not Assigned(config) then Exit;
+  CaptureWindowBounds(Self, config.SettingsFormPosLeft, config.SettingsFormPosTop,
+    config.SettingsFormPosWidth, config.SettingsFormPosHeight);
+  for Line := 1 to MaxLines do
+    if Assigned(FormEditArray[Line]) and FormEditArray[Line].Visible then
+      CaptureWindowBounds(FormEditArray[Line], config.EditFormPosLeft, config.EditFormPosTop,
+        config.EditFormPosWidth, config.EditFormPosHeight);
   if CCharDefForm <> nil then
   begin
     CCharDefForm.Close;
@@ -1839,20 +2639,27 @@ begin
 end;
 
 procedure TSetupForm.DisplayPluginListChange(Sender: TObject);
+var Index: Integer;
 begin
-  if (DisplayPluginList.ItemIndex > 0) then
-    LoadHint(DLLPath + DisplayPluginList.Text)
+  if LoadingDrivers or not Assigned(DraftDriverParameters) then Exit;
+  RememberDriverParameters(DraftDriverParameters, EditingDriverName, ParametersEdit.Text);
+  EditingDriverName := SelectedDriverName;
+  if EditingDriverName <> '' then
+  begin
+    LoadHint(DLLPath + EditingDriverName);
+    Index := DraftDriverParameters.IndexOfName(EditingDriverName);
+    if Index >= 0 then ParametersEdit.Text := DraftDriverParameters.ValueFromIndex[Index];
+  end
   else
   begin
     UsageLabel.Caption := 'no parameters';
     IDLabel.Caption := '';
     ParametersEdit.Text := '';
   end;
+  LayoutLCDConnection;
 end;
 
 procedure TSetupForm.LCDSizeComboBoxChange(Sender: TObject);
-var
-  loop: integer;
 begin
   if LCDSizeComboBox.ItemIndex < 0 then LCDSizeComboBox.ItemIndex := 0;
 
@@ -1868,43 +2675,22 @@ begin
     CustomCharsSizeEdit.Enabled := false;
   end;
 
-  if LineCount < 1 then LineCount := 1;
-  DontScrollGroupBox.Height := 10 + (23 * LineCount);
-  ContinueNextLineGroupBox.Height := DontScrollGroupBox.Height;
-
-  for loop :=1 to MaxLines do
+  LineCount := EnsureRange(LineCount, 1, MaxLines);
+  if Assigned(LCDCustomSizeHint) then
   begin
-    LineEditArray[loop].Visible := False;
-    LineEditArray[loop].Enabled := True;
-    LineEditButtonArray[loop].Visible := False;
-    LineClearButtonArray[loop].Visible := False;
-    LineUpDownArray[loop].Visible := False;
-    MoveLinePopupItems[loop].Visible := False;
-    ContinueLineCheckBoxArray[loop].Visible := False;
-    DontScrollLineCheckBoxArray[loop].Visible := False;
-    CenterLineCheckBoxArray[loop].Visible := False;
-    ShutdownEditArray[loop].Visible := False;
+    if ScreenSizes[LCDSizeComboBox.ItemIndex + 1].XSize = 0 then
+      LCDCustomSizeHint.Caption := Format('%d rows x %d characters',
+        [LineCount, EnsureRange(CustomCharsSizeEdit.Value, 1, MaxCols)])
+    else
+      LCDCustomSizeHint.Caption := Format('%d rows x %d characters',
+        [LineCount, ScreenSizes[LCDSizeComboBox.ItemIndex + 1].XSize]);
+    LCDRowsLabel.Enabled := CustomLinesSizeEdit.Enabled;
+    LCDColumnsLabel.Enabled := CustomCharsSizeEdit.Enabled;
+    LCDLimitsLabel.Caption := Format('Custom limits: 1-%d rows, 1-%d characters per row',
+      [MaxLines, MaxCols]);
   end;
-
-  for loop := 1 to LineCount do
-  begin
-    LineEditArray[loop].Visible := True;
-    LineEditButtonArray[loop].Visible := True;
-    LineClearButtonArray[loop].Visible := True;
-    if (ContinueLineCheckBoxArray[loop].Checked = true) and (loop < LineCount) then LineEditArray[loop+1].Enabled := False;
-    if LineEditArray[loop].Visible = True then
-    begin
-      LineEditButtonArray[loop].Visible := True;
-      LineClearButtonArray[loop].Visible := True;
-      LineUpDownArray[loop].Visible := True;
-      MoveLinePopupItems[loop].Visible := True;
-    end;
-    ContinueLineCheckBoxArray[loop].Visible := True;
-    DontScrollLineCheckBoxArray[loop].Visible := True;
-    CenterLineCheckBoxArray[loop].Visible := True;
-    ShutdownEditArray[loop].Visible := True;
-  end;
-  ContinueLineCheckBoxArray[loop].Visible := False;
+  RefreshScreenLineControls;
+  LayoutOtherTabs;
 end;
 
 // Multi instance manager
@@ -2004,7 +2790,6 @@ var
   selectionform: TForm;
   OkButton, CancelButton, SelectAllButton, InvertButton: TButton;
   i, j: integer;
-  hConfig: longint;
   NewConfig: TConfig;
   selectdir: TSelectDirectoryDialog;
 begin
@@ -2019,7 +2804,8 @@ begin
   selectdir.Free;
 
   selectionform := TForm.Create(nil);
-  selectionform.SetBounds(Left, Top, 395, 300);
+  RestoreWindowBounds(selectionform, Self, config.CopyFilesFormLeft,
+    config.CopyFilesFormTop, 395, 300);
   selectionform.BorderStyle := bsDialog;
 
   // buttons
@@ -2061,8 +2847,8 @@ begin
   end;
 
   selectionform.Caption := 'Select plugins to copy';
-  with selectionform do
-    ShowModal;
+  selectionform.ShowModal;
+  CaptureWindowPosition(selectionform, config.CopyFilesFormLeft, config.CopyFilesFormTop);
 
   if (selectionform.ModalResult = mrCancel) then
   begin
@@ -2090,8 +2876,8 @@ begin
   end;
 
   selectionform.Caption := 'Select other files to copy';
-  with selectionform do
-    ShowModal;
+  selectionform.ShowModal;
+  CaptureWindowPosition(selectionform, config.CopyFilesFormLeft, config.CopyFilesFormTop);
 
   if (selectionform.ModalResult = mrCancel) then
   begin // user has canceled the operation
@@ -2113,7 +2899,7 @@ begin
 
   // copy root files and create root dirs
   CopyList := TStringlist.Create;
-  CopyList.AddCommaText('DNBridge.dll, LCDSmartie.exe, LCDSmartie.exe.config, LegacyLoader.exe');
+  CopyList.AddCommaText('DNBridge.dll, LCDSmartie.exe, LCDSmartie.exe.config, LegacyLoader.exe, PluginHost32.exe, PluginHost32.exe.config, PluginHost64.exe, PluginHost64.exe.config');
 
   for i := 0 to CopyRootFiles.Count -1 do
     CopyList.Add(CopyRootFiles[i]);
@@ -2130,6 +2916,21 @@ begin
     CopyingFileLabel.Caption := 'Copying: '+ExtractFileName(CopyList[i]);
     CopyingFileLabel.Repaint;
     copyfile(pchar(CopyList[i]), pchar(NewDir +'\'+CopyList[i]), false);
+  end;
+
+  // The host-specific managed bridge and redistributable DLLs must remain
+  // together in their architecture directories.
+  if DirectoryExists('PluginBridge') then
+  begin
+    ForceDirectories(NewDir+'\PluginBridge\x86');
+    ForceDirectories(NewDir+'\PluginBridge\x64');
+    CopyList.Clear;
+    FindAllFiles(CopyList, 'PluginBridge', '*', True);
+    for i := 0 to CopyList.Count - 1 do
+    begin
+      ForceDirectories(ExtractFilePath(NewDir+'\'+CopyList[i]));
+      CopyFile(PChar(CopyList[i]), PChar(NewDir+'\'+CopyList[i]), False);
+    end;
   end;
 
   // copy displays dir
@@ -2191,18 +2992,17 @@ begin
   // copy config
   if MiCopyToNewRadioButton.Checked then
   begin
-    ApplyButtonClick(Sender);
+    ApplySettings(False);
     CopyFile(pchar(config.filename), pchar(NewDir+'\config.ini'), false);
   end
   else
   begin
-    hConfig := FileCreate(NewDir+'\config.ini');
-    FileClose(hConfig);
     NewConfig := TConfig.Create(NewDir+'\config.ini');
-    NewConfig.load();
-    NewConfig.save();
-    NewConfig.Free;
-    NewConfig := nil;
+    try
+      NewConfig.CreateDefaults;
+    finally
+      NewConfig.Free;
+    end;
   end;
 
   CopyingFileLabel.Caption := 'Done';
@@ -2230,7 +3030,6 @@ end;
 
 procedure TSetupForm.MiNewConfigBitBtnClick(Sender: TObject);
 var
-  hConfig: longint;
   NewConfig: TConfig;
   NewConfigFileName: string;
   len: integer;
@@ -2258,19 +3057,16 @@ begin
   end;
 
   NewConfig := TConfig.Create(NewConfigFileName);
-  hConfig := FileCreate(NewConfigFileName);
-  if hConfig = -1 then
-  begin
-    FileClose(hConfig);
-    ShowMessage('Configuration file (' + NewConfigFileName + ') could not be created');
-    Exit;
+  try
+    try
+      NewConfig.CreateDefaults;
+    except
+      on E: Exception do
+        ShowMessage('Could not create ' + NewConfigFileName + LineEnding + E.Message);
+    end;
+  finally
+    NewConfig.Free;
   end;
-
-  FileClose(hConfig);
-  NewConfig.load();
-  NewConfig.save();
-  NewConfig.Free;
-  NewConfig := nil;
   MiConfigsRefreshBitBtnClick(Sender);
 end;
 
@@ -2385,7 +3181,7 @@ begin
   if (config.bAutoStartHide) then
     sParameters := '-hide ';
 
-  sParameters := sParameters + '-config '+ '"' + ExtractFileName(config.filename) + '"';
+  sParameters := sParameters + '-config '+ '"' + config.filename + '"';
   pos := 1;
   CreateShortcut('LCD Smartie '+ExtractSubstr(ExtractFileName(ConfigFileName), pos, ['.']), ExtractFilePath(Application.ExeName)+'LCDSmartie.exe' , sParameters, False);
   MiStartupItemsRefreshBitBtnClick(Sender);
@@ -2482,13 +3278,13 @@ procedure TSetupForm.SaveScreen(scr: integer);
 var
   loop: integer;
 begin
-  if scr = 0 then Exit;
+  if (scr < 1) or (scr > MaxScreens) then Exit;
   for loop := 1 to MaxLines do
   begin
     config.screen[scr].line[loop].Text := LineEditArray[loop].Text;
-    config.screen[scr].line[loop].center := CenterLineCheckBoxArray[loop].Checked;
-    config.screen[scr].line[loop].noscroll := DontScrollLineCheckBoxArray[loop].Checked;
-    config.screen[scr].line[loop].contNextLine := ContinueLineCheckBoxArray[loop].Checked;
+    config.screen[scr].line[loop].center := AlignmentMode[loop] = laCenter;
+    config.screen[scr].line[loop].noscroll := OverflowMode[loop] <> loScroll;
+    config.screen[scr].line[loop].contNextLine := OverflowMode[loop] = loContinue;
   end;
 
   config.screen[scr].settings.Enabled := ScreenEnabledCheckBox.Checked;
@@ -2513,32 +3309,22 @@ begin
   config.screen[scr].settings.TransitionTime := TransitionTimeSpinEdit.Value;
 end;
 
-function CustomStringToCustomArray(CString: String): TCustomArray;
+function CustomGlyphCommand(Slot: Integer; const Glyph: TCustomArray): String;
 var
-  CustomArray: TCustomArray;
-  i: Integer;
-  iPosStart, iPosEnd: Integer;
+  Row: Integer;
 begin
-  CustomArray := default(TCustomArray);
-  if pos('$CustomChar(', CString) > 0 then
-  begin
-  iPosEnd := pos(',', CString);
-  iPosEnd := pos(',', CString, iPosEnd);
-  for i := 0 to 6 do
-  begin
-    iPosStart := iPosEnd + 1;
-    iPosEnd := PosEx(',', CString, iPosStart);
-    try
-      CustomArray[i] := StrToIntN(CString, iPosStart, iPosEnd-iPosStart);
-    except
-      exit;
-    end;
-  end;
-  iPosStart := iPosEnd + 1;
-  iPosEnd := pos(')', CString, iPosStart);
-  CustomArray[7] := StrToIntN(CString, iPosStart, iPosEnd-iPosStart);
-  end;
-  result := CustomArray;
+  Result := '$CustomChar(' + IntToStr(Slot);
+  for Row := Low(Glyph) to High(Glyph) do
+    Result := Result + ',' + IntToStr(Glyph[Row]);
+  Result := Result + ')';
+end;
+
+function CustomStringToCustomArray(const Definition: String): TCustomArray;
+var
+  Slot: Integer;
+begin
+  if not TryParseCustomGlyphDefinition(Definition, Slot, Result) then
+    Result := Default(TCustomArray);
 end;
 
 procedure TSetupForm.LoadScreen(scr: integer);
@@ -2553,23 +3339,15 @@ begin
   StickyCheckbox.Checked := ascreen.settings.bSticky;
   TimeToShowSpinEdit.Enabled := not ascreen.settings.bSticky;
 
-  for loop := 1 to MaxLines do
-  begin
-    DontScrollLineCheckBoxArray[loop].Enabled := True;
-    DontScrollLineCheckBoxArray[loop].Checked := False;
-    ContinueLineCheckBoxArray[loop].Checked := False;
-    LineEditArray[loop].Enabled := True;
-    LineEditArray[loop].color := clWhite;
-  end;
-
-  Line1MemoEdit.color := $00A1D7A4;
-  setupbutton := 1;
+  LastScreenLine := 1;
+  setupbutton := LastScreenLine;
   GameServerEdit.Text := config.gameServer[scr, 1];
 
   ascreen := config.screen[scr];
 
   if assigned(CCharDefForm) then
   begin
+    CCharDefForm.ShowScreenNumber(scr);
     for loop := 1 to 8 do
       CCharDefForm.EditArray[loop].Text := ascreen.CustomCharacters[loop];
   end;
@@ -2582,23 +3360,22 @@ begin
       FormEditArray[Loop].Memo1.Lines.Add(ascreen.line[loop].Text);
     end;
 
-    if assigned(CCharDefForm) then
-    begin
-      CCharDefForm.EditArray[Loop].Text:=ascreen.CustomCharacters[loop];
-    end;
-
     LineEditArray[loop].Text := ascreen.line[loop].Text;
-    CenterLineCheckBoxArray[loop].Checked := ascreen.line[loop].center;
-    DontScrollLineCheckBoxArray[loop].Checked := ascreen.line[loop].noscroll;
-    if ascreen.line[loop].contNextLine and (loop < MaxLines) then
-    begin
-      ContinueLineCheckBoxArray[loop].Checked := True;
-      DontScrollLineCheckBoxArray[loop].Checked := True;
-      DontScrollLineCheckBoxArray[loop].Enabled := False;
-      LineEditArray[loop+1].Enabled := False;
-      LineEditArray[loop+1].color := $00BBBBFF;
-    end;
+    if ascreen.line[loop].center then
+      AlignmentMode[loop] := laCenter
+    else
+      AlignmentMode[loop] := laLeft;
+
+    if ascreen.line[loop].contNextLine then
+      OverflowMode[loop] := loContinue
+    else if ascreen.line[loop].noscroll then
+      OverflowMode[loop] := loSteady
+    else
+      OverflowMode[loop] := loScroll;
   end;
+  RefreshScreenLineControls;
+  SelectedScreenGlyph := 0;
+  UpdateGlyphDestination;
   LoadCCharSpeedButtonGlyphs;
   TransitionStyleComboBox.ItemIndex := Ord(ascreen.settings.TransitionStyle);
   TransitionTimeSpinEdit.Value := ascreen.settings.TransitionTime;
@@ -2699,18 +3476,22 @@ end;
 
 procedure TSetupForm.InsertButtonClick(Sender: TObject);
 var
-  tempint, loop, ep: integer;
+  tempint, loop, Slot: integer;
+  Glyph: TCustomArray;
 begin
+  if (setupbutton > MaxLines * 2) and
+    (not Assigned(CCharDefForm) or not CCharDefForm.Visible) then
+    setupbutton := LastScreenLine;
+  if (setupbutton > MaxLines) and (setupbutton <= MaxLines * 2) and
+    not Assigned(FormEditArray[setupbutton - MaxLines]) then
+    setupbutton := LastScreenLine;
+
   if VariableEdit.Text <> NoVariable then
   begin
     if setupbutton > (MaxLines * 2) then // in custom char define form
     begin
-      if pos('$CustomChar', VariableEdit.Text) > 0 then
-      begin
-        ep := pos(',', VariableEdit.Text);
-        loop := StrToIntN(VariableEdit.Text, 13, ep - 13);
-        CCharDefForm.EditArray[loop].Text := VariableEdit.Text;
-      end;
+      if TryParseCustomGlyphDefinition(VariableEdit.Text, Slot, Glyph) then
+        CCharDefForm.EditArray[Slot].Text := VariableEdit.Text;
     end
     else if setupbutton > MaxLines then  // in a line edit form
     begin
@@ -2755,7 +3536,7 @@ begin
       begin
         if pos('$MObutton', VariableEdit.Text) <> 0 then
           VariableEdit.Text := '$MObutton(' + LastKeyPressedEdit.Text + ')';
-        ActionsStringGrid.Cells[2, ActionsStringGrid.row] := VariableEdit.Text;
+        if ActionsStringGrid.Row > 0 then ActionsStringGrid.Cells[ActionVariableColumn, ActionsStringGrid.Row] := VariableEdit.Text;
       end;
     end
     else if (StartupTabSheet.Visible) then // in startup/shutdown tab
@@ -2853,26 +3634,32 @@ begin
     8: VariableEdit.Text := '$dll(demo.dll,5,param1,param2)';
     9: VariableEdit.Text := '$Count(101#$CPUSpeed#4)';
     10: VariableEdit.Text := '$Bar(30,100,20)';
-    11: VariableEdit.Text := '$Right(ins variable(s) here,$3%)';
-    12: VariableEdit.Text := '$Fill(10)';
-    13: VariableEdit.Text := '$Flash(insert text here$)$';
-    14: VariableEdit.Text := '$CustomChar(1, 31, 31, 31, 31, 31, 31, 31, 31)';
-    15: VariableEdit.Text := '$Rss(URL,t|d|b,ITEM#,MAXFREQHRS)';
-    16: VariableEdit.Text := '$Center(text here,15)';
-    17: VariableEdit.Text := '$ScreenChanged';
-    18: VariableEdit.Text := '$Sender(127.0.0.10,6088,password1234,1,1)';
-    19: VariableEdit.Text := '$Store(Some Text,0)';
-    20: VariableEdit.Text := '$Fetch(0)';
-    21: VariableEdit.Text := '$Round(3.14159265359,3)';
-    22: VariableEdit.Text := '$Add(3,2)';
-    23: VariableEdit.Text := '$Sub(5,3)';
-    24: VariableEdit.Text := '$Mul(2,5)';
-    25: VariableEdit.Text := '$Div(10,2)';
-    26: VariableEdit.Text := '$ActionEnabled(1)';
-    27: VariableEdit.Text := '$ActiveScreen';
+    11: VariableEdit.Text := '$Bar1($SysCPUUsage,100,20)';
+    12: VariableEdit.Text := '$Bar2($SysCPUUsage,100,20)';
+    13: VariableEdit.Text := '$Bar3($SysCPUUsage,100,20)';
+    14: VariableEdit.Text := '$Bar4($SysCPUUsage,100,20)';
+    15: VariableEdit.Text := '$Bar5($SysCPUUsage,100,20)';
+    16: VariableEdit.Text := '$Right(ins variable(s) here,$3%)';
+    17: VariableEdit.Text := '$Fill(10)';
+    18: VariableEdit.Text := '$Flash(insert text here$)$';
+    19: VariableEdit.Text := '$CustomChar(1, 31, 31, 31, 31, 31, 31, 31, 31)';
+    20: VariableEdit.Text := '$Rss(URL,t|d|b,ITEM#,MAXFREQHRS)';
+    21: VariableEdit.Text := '$Center(text here,15)';
+    22: VariableEdit.Text := '$ScreenChanged';
+    23: VariableEdit.Text := '$Sender(127.0.0.10,6088,password1234,1,1)';
+    24: VariableEdit.Text := '$Store(Some Text,0)';
+    25: VariableEdit.Text := '$Fetch(0)';
+    26: VariableEdit.Text := '$Round(3.14159265359,3)';
+    27: VariableEdit.Text := '$Add(3,2)';
+    28: VariableEdit.Text := '$Sub(5,3)';
+    29: VariableEdit.Text := '$Mul(2,5)';
+    30: VariableEdit.Text := '$Div(10,2)';
+    31: VariableEdit.Text := '$ActionEnabled(1)';
+    32: VariableEdit.Text := '$ActiveScreen';
     else
       VariableEdit.Text := NoVariable;
   end; // case
+  UpdateMiscBarPreview(Sender);
 end;
 
 procedure TSetupForm.BOINCListBoxClick(Sender: TObject);
@@ -2915,6 +3702,25 @@ end;
 
 procedure TSetupForm.LeftPageControlChange(Sender: TObject);
 begin
+  if Assigned(PluginStatusTimer) then
+  begin
+    PluginStatusTimer.Enabled := LeftPageControl.ActivePage = PluginsTabSheet;
+    if PluginStatusTimer.Enabled then
+    begin
+      PluginStatusTick(nil);
+      if PluginDemoListBox.ItemIndex >= 0 then PluginDemoListBoxClick(nil)
+      else if Assigned(PluginV2Panel) and PluginV2Panel.Visible then PluginParameterChanged(nil)
+      else if (SelectedPluginName <> '') and (PluginFileKind(SelectedPluginName) <> pfSupport) then
+        VariableEdit.Text := '$dll(' + ExtractFileNameOnly(SelectedPluginName) + ',' + FPluginDefaultFunction + ',,)'
+      else VariableEdit.Text := NoVariable;
+    end;
+  end;
+  if Assigned(PerfSampleTimer) then
+  begin
+    PerfSampleTimer.Enabled := LeftPageControl.ActivePage = PerfTabSheet;
+    if PerfSampleTimer.Enabled then RefreshPerfSlots
+    else PerfSampler.Close;
+  end;
   if LeftPageControl.ActivePage = WinampTabSheet then
     WinampListBoxClick(Sender);
   if LeftPageControl.ActivePage = SysInfoTabSheet then
@@ -2940,7 +3746,7 @@ end;
 
 procedure TSetupForm.GameServerEditExit(Sender: TObject);
 begin
-  if (setupbutton >= 0) and (setupbutton <= 4) then
+  if (setupbutton >= 1) and (setupbutton <= MaxLines) then
   begin
     config.gameServer[ScreenSpinEdit.Value, setupbutton] := GameServerEdit.Text;
   end;
@@ -2988,33 +3794,98 @@ begin
     VariableEdit.Text := '$EmailFrom(' + IntToStr(CurrentlyShownEmailAccount + 1) + ')';
 end;
 
-procedure TSetupForm.ContinueLineCheckBoxClick(Sender: TObject);
+procedure TSetupForm.RefreshScreenLineControls;
 var
-  loop: integer;
+  Line, VisibleLines: Integer;
+  Continued, ShowLine: Boolean;
+  Overflow: TLineOverflow;
+  AlignChoice: TLineAlignment;
 begin
-  for loop := 1 to MaxLines do
+  if not Assigned(OverflowButtons[MaxLines, loContinue]) then Exit;
+  VisibleLines := LineCount;
+  if VisibleLines = 0 then VisibleLines := MaxLines;
+
+  for Line := 1 to MaxLines do
   begin
-    if ContinueLineCheckBoxArray[loop].Checked = true then
-    begin
-      DontScrollLineCheckBoxArray[loop].Checked := True;
-      DontScrollLineCheckBoxArray[loop].Enabled := False;
-      if loop < MaxLines then
+    ShowLine := Line <= VisibleLines;
+    Continued := (Line > 1) and ShowLine and (OverflowMode[Line - 1] = loContinue);
+    LineEditArray[Line].Enabled := not Continued;
+    LineEditArray[Line].Visible := ShowLine and not Continued;
+    ContinuedLineLabel[Line].Visible := Continued;
+    LineEditButtonArray[Line].Visible := ShowLine;
+    LineEditButtonArray[Line].Enabled := not Continued;
+    LineClearButtonArray[Line].Visible := ShowLine;
+    LineClearButtonArray[Line].Enabled := not Continued;
+    LineUpDownArray[Line].Visible := ShowLine;
+    LineUpDownArray[Line].Enabled := not Continued;
+    MoveLinePopupItems[Line].Visible := ShowLine;
+    MoveLinePopupItems[Line].Enabled := not Continued;
+    ShutdownEditArray[Line].Visible := ShowLine;
+    ShutdownNumbers[Line].Visible := ShowLine;
+    RowNumbers[Line].Visible := ShowLine;
+
+    for Overflow := Low(TLineOverflow) to High(TLineOverflow) do
+      with OverflowButtons[Line, Overflow] do
       begin
-      LineEditArray[loop+1].Enabled := False;
-      LineEditArray[loop+1].color := $00BBBBFF;
+        Visible := ShowLine;
+        Enabled := (Overflow <> loContinue) or (Line < VisibleLines);
+        case Overflow of
+          loScroll: Down := OverflowMode[Line] = loScroll;
+          loSteady: Down := OverflowMode[Line] <> loScroll;
+          loContinue: Down := Enabled and (OverflowMode[Line] = loContinue);
+        end;
       end;
-    end
-    else
-    begin
-      DontScrollLineCheckBoxArray[loop].Enabled := True;
-      DontScrollLineCheckBoxArray[loop].Checked := False;
-      if loop < MaxLines then
+    with OverflowButtons[Line, loContinue] do
+      if Enabled then Hint := 'Send text that does not fit to line ' + IntToStr(Line + 1) +
+        '. Click again to stop continuation.'
+      else Hint := 'There is no next display line.';
+
+    for AlignChoice := Low(TLineAlignment) to High(TLineAlignment) do
+      with AlignmentButtons[Line, AlignChoice] do
       begin
-      LineEditArray[loop+1].Enabled := True;
-      LineEditArray[loop+1].color := clWhite;
+        Visible := ShowLine;
+        Enabled := not Continued;
+        Down := AlignChoice = AlignmentMode[Line];
       end;
-    end;
   end;
+
+  if (setupbutton >= 1) and (setupbutton <= MaxLines) then
+  begin
+    setupbutton := Min(setupbutton, VisibleLines);
+    while (setupbutton > 1) and not LineEditArray[setupbutton].Enabled do Dec(setupbutton);
+    LastScreenLine := setupbutton;
+  end;
+  for Line := 1 to MaxLines do
+    if Line = LastScreenLine then
+      LineEditArray[Line].Color := $00A1D7A4
+    else
+      LineEditArray[Line].Color := clWindow;
+  LayoutScreenSections;
+end;
+
+procedure TSetupForm.LineOverflowClick(Sender: TObject);
+var
+  Button: TSpeedButton;
+  Line: Integer;
+begin
+  Button := TSpeedButton(Sender);
+  Line := Button.Tag div 3;
+  case TLineOverflow(Button.Tag mod 3) of
+    loScroll: OverflowMode[Line] := loScroll;
+    loSteady: if OverflowMode[Line] <> loContinue then OverflowMode[Line] := loSteady;
+    loContinue:
+      if Button.Down then OverflowMode[Line] := loContinue
+      else OverflowMode[Line] := loSteady;
+  end;
+  RefreshScreenLineControls;
+end;
+
+procedure TSetupForm.LineAlignmentClick(Sender: TObject);
+var
+  Button: TSpeedButton;
+begin
+  Button := TSpeedButton(Sender);
+  AlignmentMode[Button.Tag div 2] := TLineAlignment(Button.Tag mod 2);
 end;
 
 procedure TSetupForm.WinampLocationBrowseButtonClick(Sender: TObject);
@@ -3047,7 +3918,10 @@ begin
     if LineEditArray[loop].Enabled = True then
     begin
       LineEditArray[loop].color := $00A1D7A4;
+      LastScreenLine := loop;
       setupbutton := loop;
+      if Assigned(config) then GameServerEdit.Text := config.gameServer[ScreenSpinEdit.Value, loop];
+      if Assigned(LineViewport) then LineViewport.ScrollInView(LineEditArray[loop]);
     end;
   end;
 end;
@@ -3059,7 +3933,10 @@ begin
   NetStat := TNetworkStatistics(NetworkStatsListBox.ItemIndex);
   if (NetStat >= FirstNetworkStat) and (NetStat <= LastNetworkStat) then
   begin
-    VariableEdit.Text := NetworkStatisticsKeys[NetStat] + '(1)';
+    VariableEdit.Text := NetworkStatisticsKeys[NetStat] + '(' + IntToStr(NetworkAdapterNumberSpin.Value);
+    if (NetStat = nsNetIPAddress) and (NetworkAddressNumberSpin.Value > 0) then
+      VariableEdit.Text := VariableEdit.Text + ',' + IntToStr(NetworkAddressNumberSpin.Value);
+    VariableEdit.Text := VariableEdit.Text + ')';
   end
   else
     VariableEdit.Text := NoVariable;
@@ -3102,13 +3979,21 @@ end;
 
 // Apply pressed.
 procedure TSetupForm.ApplyButtonClick(Sender: TObject);
+begin
+  // Applying display settings is also an explicit reconnect request.
+  ApplySettings(MainPageControl.ActivePage = TabSheet2);
+end;
+
+procedure TSetupForm.ApplySettings(ForceDriverReconnect: Boolean);
 var
   ReInitLCD, ReloadSkin: boolean;
   x, y: integer;
-  iMaxUsedRow: integer;
   loop: integer;
+  PreviousActionRules: TActionRuleArray;
 begin
-  ReInitLCD := False;
+  // Save the screen currently being edited before saving or reconnecting the display.
+  SaveScreen(CurrentScreen);
+  ReInitLCD := ForceDriverReconnect and (SelectedDriverName <> '');
 
   config.Snapping := EnableSnappingCheckBox.Checked;
   if config.Snapping then
@@ -3124,108 +4009,63 @@ begin
     SnapOptions.SnapToMonitor := false;
   end;
 
-  if (DisplayPluginList.Caption <> config.DisplayDLLName) or (ParametersEdit.Caption <> config.DisplayDLLParameters) or
+  if not SameText(SelectedDriverName, config.DisplayDLLName) or
+    ((SelectedDriverName <> '') and (ParametersEdit.Text <> config.DisplayDLLParameters)) or
+    (OneBySixteenLCDFixupCheckBox.Checked <> config.OneBySixteenFixup) or
     (LCDSizeComboBox.ItemIndex +1  <> config.ScreenSize) or (CustomLinesSizeEdit.Value <> config.Custom_Height) or (CustomCharsSizeEdit.Value <> config.Custom_width) then
     ReInitLCD := True;
+  {$IFNDEF STANDALONESETUP}
+  if LCDSmartieDisplayForm.DisplayError then ReInitLCD := True;
+  {$ENDIF}
   config.Custom_height := CustomLinesSizeEdit.Value;
   config.Custom_width := CustomCharsSizeEdit.Value;
+  config.ScreenSize := LCDSizeComboBox.ItemIndex + 1;
+  RememberDriverParameters(DraftDriverParameters, EditingDriverName, ParametersEdit.Text);
+  config.DriverParameters.Assign(DraftDriverParameters);
+  config.DisplayDLLName := SelectedDriverName;
+  if config.DisplayDLLName <> '' then config.DisplayDLLParameters := ParametersEdit.Text;
+  config.DLL_contrast := ContrastTrackBar.Position;
+  config.DLL_brightness := BrightnessTrackBar.Position;
+  config.refreshRate := ProgramRefreshIntervalSpinEdit.Value;
+  config.scrollPeriod := ProgramScrollIntervalSpinEdit.Value;
+  config.dllPeriod := DLLCheckIntervalSpinEdit.Value;
+  config.randomScreens := RandomizeScreensCheckBox.Checked;
+  config.colorOption := ColorSchemeComboBox.ItemIndex;
+  config.EmulateLCD := EmulateLCDCheckbox.Checked;
+  config.DoubleMainWindowSize := DoubleMainWindowCheckBox.Checked;
   ReloadSkin := False;
 
-  config.ActionIndexCol :=  ActionsStringGrid.ColWidths[0];
-  config.ActionIfCol := ActionsStringGrid.ColWidths[1];
-  config.ActionVariableCol := ActionsStringGrid.ColWidths[2];
-  config.ActionIsCol := ActionsStringGrid.ColWidths[3];
-  config.ActionValueCol := ActionsStringGrid.ColWidths[4];
-  config.ActionThenCol := ActionsStringGrid.ColWidths[5];
-  config.ActionActionCol := ActionsStringGrid.ColWidths[6];
-  config.ActionEnabledCol := ActionsStringGrid.ColWidths[7];
+  config.ActionIndexCol := ActionsStringGrid.ColWidths[0];
+  config.ActionVariableCol := ActionsStringGrid.ColWidths[ActionVariableColumn];
+  config.ActionLiveValueCol := ActionsStringGrid.ColWidths[ActionLiveColumn];
+  config.ActionIsCol := ActionsStringGrid.ColWidths[ActionOperatorColumn];
+  config.ActionValueCol := ActionsStringGrid.ColWidths[ActionTargetColumn];
+  config.ActionCompareCol := ActionsStringGrid.ColWidths[ActionModeColumn];
+  config.ActionStateCol := ActionsStringGrid.ColWidths[ActionStateColumn];
+  config.ActionActionCol := ActionsStringGrid.ColWidths[ActionCommandColumn];
+  config.ActionEnabledCol := ActionsStringGrid.ColWidths[ActionEnabledColumn];
 
-  iMaxUsedRow := -1;
   y := 0;
-  for x := 1 to ActionsStringGrid.RowCount - 1 do
+  PreviousActionRules := config.actionsArray;
+  config.actionsArray := Default(TActionRuleArray);
+  for x := 1 to Min(MaxActions, ActionsStringGrid.RowCount - 1) do
   begin
-    if (ActionsStringGrid.cells[2, x] <> '') and
-       (ActionsStringGrid.cells[3, x] <> '') and
-       (ActionsStringGrid.cells[4, x] <> '') and
-       (ActionsStringGrid.cells[6, x] <> '') and
-       (ActionsStringGrid.cells[7, x] <> '') then
-    begin
-      iMaxUsedRow := y;
-      config.actionsArray[y + 1, 1] := ActionsStringGrid.Cells[2, x];
-
-      if ActionsStringGrid.Cells[3, x] = '>' then
-        config.actionsArray[y + 1, 2] := '0';
-      if ActionsStringGrid.Cells[3, x] = '<' then
-        config.actionsArray[y + 1, 2] := '1';
-      if ActionsStringGrid.Cells[3, x] = '=' then
-        config.actionsArray[y + 1, 2] := '2';
-      if ActionsStringGrid.Cells[3, x] = '<=' then
-        config.actionsArray[y + 1, 2] := '3';
-      if ActionsStringGrid.Cells[3, x] = '>=' then
-        config.actionsArray[y + 1, 2] := '4';
-      if ActionsStringGrid.Cells[3, x] = '<>' then
-        config.actionsArray[y + 1, 2] := '5';
-
-      config.actionsArray[y + 1, 3] := ActionsStringGrid.Cells[4, x];
-      config.actionsArray[y + 1, 4] := ActionsStringGrid.Cells[6, x];
-      config.actionsArray[y + 1, 5] := ActionsStringGrid.Cells[7, x];
-      inc(y);
-    end;
+    if (ActionsStringGrid.Cells[ActionVariableColumn, x] = '') or
+       (ActionOperatorCode(ActionsStringGrid.Cells[ActionOperatorColumn, x]) = '') or
+       (ActionsStringGrid.Cells[ActionCommandColumn, x] = '') then Continue;
+    Inc(y);
+    config.actionsArray[y, 1] := ActionsStringGrid.Cells[ActionVariableColumn, x];
+    config.actionsArray[y, 2] := ActionOperatorCode(ActionsStringGrid.Cells[ActionOperatorColumn, x]);
+    config.actionsArray[y, 3] := ActionsStringGrid.Cells[ActionTargetColumn, x];
+    config.actionsArray[y, 4] := ActionsStringGrid.Cells[ActionCommandColumn, x];
+    config.actionsArray[y, 5] := ActionsStringGrid.Cells[ActionEnabledColumn, x];
+    config.actionsArray[y, 6] := ActionMode(ActionsStringGrid.Cells[ActionModeColumn, x]);
   end;
-  config.totalactions := iMaxUsedRow + 1;
+  config.totalactions := y;
+  {$IFNDEF STANDALONESETUP}
+  LCDSmartieDisplayForm.ReconcileActionOrder(PreviousActionRules);
+  {$ENDIF}
 
-{$IFNDEF STANDALONESETUP}
-  LCDSmartieDisplayForm.WinampCtrl1.WinampLocation := WinampLocationEdit.Text;
-{$ENDIF}
-  config.winampLocation := WinampLocationEdit.Text;
-  config.refreshRate := ProgramRefreshIntervalSpinEdit.Value;
-  config.ScreenSize := LCDSizeComboBox.ItemIndex + 1;
-  config.Custom_Height := CustomLinesSizeEdit.Value;
-  config.Custom_width := CustomCharsSizeEdit.Value;
-  config.randomScreens := RandomizeScreensCheckBox.Checked;
-  config.foldUserid := FoldingAtHomeEmailEdit.Text;
-  config.gameRefresh := GamestatsRefreshTimeSpinEdit.Value;
-  config.colorOption := ColorSchemeComboBox.ItemIndex;
-  config.distLog := DistributedNetLogfileEdit.Text;
-  config.dllPeriod := DLLCheckIntervalSpinEdit.Value;
-  config.emailPeriod := EmailCheckTimeSpinEdit.Value;
-  config.scrollPeriod := ProgramScrollIntervalSpinEdit.Value;
-  config.alwaysOnTop := StayOnTopCheckBox.Checked;
-  config.bHideOnStartup := HideOnStartup.Checked;
-  config.bAutoStart := AutoStart.Checked;
-  config.bAutoStartHide := AutoStartHide.Checked;
-  config.bStartAsAdmin := StartAsAdminCheckBox.Checked;
-  config.bUseTaskScheduler := UseTaskSchedulerCheckBox.Checked;
-  config.EmulateLCD := EmulateLCDCheckbox.Checked;
-
-  for loop := 1 to MaxLines do
-    config.ShutdownMessage[loop] := ShutdownEditArray[loop].text;
-
-  config.DLL_contrast := ContrastTrackBar.position;
-  config.DLL_brightness := BrightnessTrackBar.position;
-  config.DisplayDLLParameters := ParametersEdit.Text;
-  config.DisplayDLLName := DisplayPluginList.Text;
-
-  if (config.DisplayDLLName = 'None') then
-    config.DisplayDLLName := '';
-{$IFNDEF STANDALONESETUP}
-  LCDSmartieDisplayForm.SetupAutoStart();
-{$ENDIF}
-
-  config.pop[(EmailAccountComboBox.ItemIndex + 1) mod MaxEmailAccounts].server :=
-    EmailServerEdit.Text;
-  config.pop[(EmailAccountComboBox.ItemIndex + 1) mod MaxEmailAccounts].user :=
-    EmailLoginEdit.Text;
-  config.pop[(EmailAccountComboBox.ItemIndex + 1) mod MaxEmailAccounts].pword :=
-    EmailPasswordEdit.Text;
-  config.pop[(EmailAccountComboBox.ItemIndex + 1) mod MaxEmailAccounts].port_ssl :=
-    EmailSSLEdit.Text;
-
-  if not (WebProxyPortEdit.Text = '') then
-    config.httpProxyPort := StrToInt(WebProxyPortEdit.Text);
-  config.httpProxy := WebProxyServerEdit.Text;
-
-  SaveScreen(ScreenSpinEdit.Value);
   {$IFNDEF STANDALONESETUP}
   LCDSmartieDisplayForm.ScrollFlashTimer.interval := config.scrollPeriod;
   LCDSmartieDisplayForm.Data.RefreshDataThreads;
@@ -3251,10 +4091,8 @@ begin
 
   config.AppendConfigName := AppendConfigNameCheckBox.Checked;
   Config.MainFormCaption := CustomTitleTIEdit1.Text;
-  config.SettingsFormPosTop := SetupForm.Top;
-  config.SettingsFormPosLeft := SetupForm.Left;
-  config.SettingsFormPosHeight := SetupForm.Height;
-  config.SettingsFormPosWidth := SetupForm.Width;
+  CaptureWindowBounds(Self, config.SettingsFormPosLeft, config.SettingsFormPosTop,
+    config.SettingsFormPosWidth, config.SettingsFormPosHeight);
   config.ActionsTimer := ActionsTimerSpinEdit.Value;
 
   config.ShowNetStats := ShowNetStatsCheckBox.Checked;
@@ -3285,79 +4123,214 @@ begin
 
   ReInitLCD := False;
   LCDSmartieDisplayForm.ShowTrueLCD := Config.EmulateLCD;
+  LCDSmartieDisplayForm.UpdateMainWindowLayout;
+  LCDSmartieDisplayForm.RefreshAppliedScreen;
   {$ENDIF}
 end;
 
 // ok has been pressed.
 procedure TSetupForm.OKButtonClick(Sender: TObject);
 begin
-  ApplyButtonClick(Sender);
+  ApplySettings(False);
 end;
 
 procedure TSetupForm.SaveAsButtonClick(Sender: TObject);
 begin
   OpenDialog3.Filename := ExtractFileName(OpenDialog3.Filename);
-  OpenDialog3.Execute;
-  config.filename := OpenDialog3.Filename;
-  ApplyButtonClick(Sender);
-  SetupForm.Caption := config.filename;
+  if not OpenDialog3.Execute then
+    Exit;
+  config.filename := ExpandFileName(OpenDialog3.Filename);
+  ApplySettings(False);
+  SetupForm.Caption := config.filename + ' - ' + LimboDevEdition;
+end;
+
+procedure TSetupForm.BuildScreenEditor;
+var
+  Line: Integer;
+  Overflow: TLineOverflow;
+  AlignChoice: TLineAlignment;
+  Header: TLabel;
+  EditorFontName: String;
+const
+  OverflowNames: array[TLineOverflow] of String = ('Scroll', 'Steady', 'Continue');
+  AlignmentNames: array[TLineAlignment] of String = ('Left', 'Center');
+begin
+  // The legacy Modern/charset 4 request was mapped to Fixedsys by GDI.
+  // Request the actual bitmap font directly and use a monospace fallback.
+  if Forms.Screen.Fonts.IndexOf('Fixedsys') >= 0 then EditorFontName := 'Fixedsys'
+  else EditorFontName := 'Consolas';
+  WorkspacePanel := TPanel.Create(Self);
+  WorkspacePanel.Parent := ScreensTabSheet;
+  WorkspacePanel.BevelOuter := bvNone;
+  WorkspacePanel.SetBounds(6, 144, ScreensTabSheet.ClientWidth - 12, 240);
+  EditorPane := TPanel.Create(Self);
+  EditorPane.Parent := WorkspacePanel;
+  EditorPane.BevelOuter := bvNone;
+  EditorPane.Align := alNone;
+  EditorPane.Constraints.MinHeight := 64;
+  LineHeader := TPanel.Create(Self);
+  LineHeader.Parent := EditorPane;
+  LineHeader.BevelOuter := bvNone;
+  LineHeader.Align := alTop;
+  LineHeader.Height := 19;
+  Header := TLabel.Create(Self);
+  Header.Parent := LineHeader;
+  Header.Caption := 'Screen lines';
+  Header.Font.Style := [fsBold];
+  Header.SetBounds(2, 1, 120, 17);
+  MotionHeader := TLabel.Create(Self);
+  MotionHeader.Parent := LineHeader;
+  MotionHeader.Caption := 'Motion';
+  MotionHeader.Font.Style := [fsBold];
+  ContinueHeader := TLabel.Create(Self);
+  ContinueHeader.Parent := LineHeader;
+  ContinueHeader.Caption := 'Next';
+  ContinueHeader.Font.Style := [fsBold];
+  AlignHeader := TLabel.Create(Self);
+  AlignHeader.Parent := LineHeader;
+  AlignHeader.Caption := 'Align';
+  AlignHeader.Font.Style := [fsBold];
+  LineViewport := TScrollBox.Create(Self);
+  LineViewport.Parent := EditorPane;
+  LineViewport.Align := alClient;
+  LineViewport.BorderStyle := bsNone;
+  LineViewport.HorzScrollBar.Visible := False;
+  LineViewport.VertScrollBar.Tracking := True;
+  RowPanel := TPanel.Create(Self);
+  RowPanel.Parent := LineViewport;
+  RowPanel.BevelOuter := bvNone;
+  RowPanel.SetBounds(0, 0, 500, MaxLines * 26);
+  for Line := 1 to MaxLines do
+  begin
+    RowNumbers[Line] := TLabel.Create(Self);
+    RowNumbers[Line].Parent := RowPanel;
+    RowNumbers[Line].Caption := IntToStr(Line);
+    LineEditArray[Line] := TEdit.Create(Self);
+    with LineEditArray[Line] do
+    begin
+      Parent := RowPanel;
+      AutoSize := False;
+      Font.Name := EditorFontName;
+      Font.CharSet := DEFAULT_CHARSET;
+      Font.Pitch := fpFixed;
+      Font.Height := -Scale96ToForm(12);
+      OnEnter := LineEditEnter;
+      AccessibleName := 'Line ' + IntToStr(Line);
+    end;
+    LineEditButtonArray[Line] := TSpeedButton.Create(Self);
+    with LineEditButtonArray[Line] do
+    begin
+      Parent := RowPanel;
+      DrawEditActionIcon(Glyph, eaiPencil, Scale96ToForm(18));
+      Hint := 'Open full editor for line ' + IntToStr(Line);
+      ShowHint := True;
+      OnClick := LineEditClick;
+    end;
+    LineClearButtonArray[Line] := TSpeedButton.Create(Self);
+    with LineClearButtonArray[Line] do
+    begin
+      Parent := RowPanel;
+      DrawEditActionIcon(Glyph, eaiEraser, Scale96ToForm(18));
+      Hint := 'Clear line ' + IntToStr(Line);
+      ShowHint := True;
+      OnClick := LineClearButtonClick;
+    end;
+    LineUpDownArray[Line] := TUpDown.Create(Self);
+    with LineUpDownArray[Line] do
+    begin
+      Parent := RowPanel;
+      Min := 0;
+      Max := 0;
+      Position := 0;
+      Hint := 'Move line ' + IntToStr(Line) + ' up or down. Right click to swap with any line.';
+      ShowHint := True;
+      PopupMenu := MoveLinePopupMenu;
+      OnContextPopup := LineUpDownContextPopup;
+      OnClick := LineUpDownClick;
+    end;
+    MoveLinePopupItems[Line] := TMenuItem.Create(MoveLinePopupMenu);
+    MoveLinePopupItems[Line].Caption := 'Swap with line ' + IntToStr(Line);
+    MoveLinePopupItems[Line].OnClick := MoveLineMenuItemClick;
+    MoveLinePopupMenu.Items.Add(MoveLinePopupItems[Line]);
+    for Overflow := Low(TLineOverflow) to High(TLineOverflow) do
+    begin
+      OverflowButtons[Line, Overflow] := TSpeedButton.Create(Self);
+      with OverflowButtons[Line, Overflow] do
+      begin
+        Parent := RowPanel;
+        GroupIndex := 100 + Line * 3;
+        if Overflow = loContinue then
+        begin
+          GroupIndex := 101 + Line * 3;
+          AllowAllUp := True;
+          DrawEditActionIcon(Glyph, eaiContinue, Scale96ToForm(16));
+        end
+        else Caption := OverflowNames[Overflow];
+        Tag := Line * 3 + Ord(Overflow);
+        ShowHint := True;
+        AccessibleName := 'Line ' + IntToStr(Line) + ' ' + OverflowNames[Overflow];
+        if Overflow = loScroll then Hint := 'Scroll horizontally to show text longer than the LCD line.'
+        else if Overflow = loSteady then Hint := 'Keep the line still. Text that does not fit is clipped or continued.';
+        OnClick := LineOverflowClick;
+      end;
+    end;
+    for AlignChoice := Low(TLineAlignment) to High(TLineAlignment) do
+    begin
+      AlignmentButtons[Line, AlignChoice] := TSpeedButton.Create(Self);
+      with AlignmentButtons[Line, AlignChoice] do
+      begin
+        Parent := RowPanel;
+        GroupIndex := 102 + Line * 3;
+        Tag := Line * 2 + Ord(AlignChoice);
+        Caption := AlignmentNames[AlignChoice];
+        Hint := 'Align short text: ' + Caption;
+        ShowHint := True;
+        AccessibleName := 'Line ' + IntToStr(Line) + ' ' + Caption;
+        OnClick := LineAlignmentClick;
+      end;
+    end;
+    ContinuedLineLabel[Line] := TLabel.Create(Self);
+    with ContinuedLineLabel[Line] do
+    begin
+      Parent := RowPanel;
+      Caption := 'Continued from line ' + IntToStr(Line - 1);
+      Font.Style := [fsItalic];
+      Hint := 'The stored text returns when continuation is turned off.';
+      ShowHint := True;
+      Visible := False;
+    end;
+    ShutdownNumbers[Line] := TLabel.Create(Self);
+    ShutdownNumbers[Line].Parent := ScrollBox2;
+    ShutdownNumbers[Line].Caption := IntToStr(Line);
+    ShutdownNumbers[Line].SetBounds(2, (Line - 1) * 24 + 4, 24, 16);
+    ShutdownEditArray[Line] := TMemo.Create(Self);
+    with ShutdownEditArray[Line] do
+    begin
+      Parent := ScrollBox2;
+      SetBounds(26, (Line - 1) * 24, Max(100, ScrollBox2.ClientWidth - 44), 23);
+      Anchors := [akTop, akLeft, akRight];
+      Font.Assign(LineEditArray[Line].Font);
+      OnEnter := ShutdownEditEnter;
+      AccessibleName := 'Shutdown line ' + IntToStr(Line);
+    end;
+  end;
+  LineViewport.OnResize := LayoutEditorRows;
+  LayoutEditorRows(nil);
 end;
 
 procedure TSetupForm.FormCreate(Sender: TObject);
 var
   pathssl: string;
   oviVersionInfo: windows.TOSVERSIONINFO;
-  i, j, k: integer;
+  i, j, k: Integer;
 begin
   {$IFDEF STANDALONESETUP}
   SetupForm.BorderStyle := bsSingle;
   {$ENDIF}
-  // putting all these into an array makes things easier
-  // it'd be nicer to generate them programatically though
-  LineEditArray[1] := Line1MemoEdit; LineEditArray[2] := Line2MemoEdit;
-  LineEditArray[3] := Line3MemoEdit; LineEditArray[4] := Line4MemoEdit;
-  LineEditArray[5] := Line5MemoEdit; LineEditArray[6] := Line6MemoEdit;
-  LineEditArray[7] := Line7MemoEdit; LineEditArray[8] := Line8MemoEdit;
-
-  LineEditButtonArray[1] := Line1EditButton; LineEditButtonArray[2] := Line2EditButton;
-  LineEditButtonArray[3] := Line3EditButton; LineEditButtonArray[4] := Line4EditButton;
-  LineEditButtonArray[5] := Line5EditButton; LineEditButtonArray[6] := Line6EditButton;
-  LineEditButtonArray[7] := Line7EditButton; LineEditButtonArray[8] := Line8EditButton;
-
-  LineClearButtonArray[1] := Line1ClearButton; LineClearButtonArray[2] := Line2ClearButton;
-  LineClearButtonArray[3] := Line3ClearButton; LineClearButtonArray[4] := Line4ClearButton;
-  LineClearButtonArray[5] := Line5ClearButton; LineClearButtonArray[6] := Line6ClearButton;
-  LineClearButtonArray[7] := Line7ClearButton; LineClearButtonArray[8] := Line8ClearButton;
-
-  LineUpDownArray[1] := Line1UpDown; LineUpDownArray[2] := Line2UpDown;
-  LineUpDownArray[3] := Line3UpDown; LineUpDownArray[4] := Line4UpDown;
-  LineUpDownArray[5] := Line5UpDown; LineUpDownArray[6] := Line6UpDown;
-  LineUpDownArray[7] := Line7UpDown; LineUpDownArray[8] := Line8UpDown;
-
-  MoveLinePopupItems[1] := MoveLine1MenuItem; MoveLinePopupItems[2] := MoveLine2MenuItem;
-  MoveLinePopupItems[3] := MoveLine3MenuItem; MoveLinePopupItems[4] := MoveLine4MenuItem;
-  MoveLinePopupItems[5] := MoveLine5MenuItem; MoveLinePopupItems[6] := MoveLine6MenuItem;
-  MoveLinePopupItems[7] := MoveLine7MenuItem; MoveLinePopupItems[8] := MoveLine8MenuItem;
-
-  ContinueLineCheckBoxArray[1] := ContinueLine1CheckBox; ContinueLineCheckBoxArray[2] := ContinueLine2CheckBox;
-  ContinueLineCheckBoxArray[3] := ContinueLine3CheckBox; ContinueLineCheckBoxArray[4] := ContinueLine4CheckBox;
-  ContinueLineCheckBoxArray[5] := ContinueLine5CheckBox; ContinueLineCheckBoxArray[6] := ContinueLine6CheckBox;
-  ContinueLineCheckBoxArray[7] := ContinueLine7CheckBox; ContinueLineCheckBoxArray[8] := ContinueLine8CheckBox;
-
-  DontScrollLineCheckBoxArray[1] := DontScrollLine1CheckBox; DontScrollLineCheckBoxArray[2] := DontScrollLine2CheckBox;
-  DontScrollLineCheckBoxArray[3] := DontScrollLine3CheckBox; DontScrollLineCheckBoxArray[4] := DontScrollLine4CheckBox;
-  DontScrollLineCheckBoxArray[5] := DontScrollLine5CheckBox; DontScrollLineCheckBoxArray[6] := DontScrollLine6CheckBox;
-  DontScrollLineCheckBoxArray[7] := DontScrollLine7CheckBox; DontScrollLineCheckBoxArray[8] := DontScrollLine8CheckBox;
-
-  CenterLineCheckBoxArray[1] := CenterLine1CheckBox; CenterLineCheckBoxArray[2] := CenterLine2CheckBox;
-  CenterLineCheckBoxArray[3] := CenterLine3CheckBox; CenterLineCheckBoxArray[4] := CenterLine4CheckBox;
-  CenterLineCheckBoxArray[5] := CenterLine5CheckBox; CenterLineCheckBoxArray[6] := CenterLine6CheckBox;
-  CenterLineCheckBoxArray[7] := CenterLine7CheckBox; CenterLineCheckBoxArray[8] := CenterLine8CheckBox;
-
-  ShutdownEditArray[1] := ShutdownEdit1; ShutdownEditArray[2] := ShutdownEdit2;
-  ShutdownEditArray[3] := ShutdownEdit3; ShutdownEditArray[4] := ShutdownEdit4;
-  ShutdownEditArray[5] := ShutdownEdit5; ShutdownEditArray[6] := ShutdownEdit6;
-  ShutdownEditArray[7] := ShutdownEdit7; ShutdownEditArray[8] := ShutdownEdit8;
+  BuildScreenEditor;
+  BuildMiscBarPreview;
+  BuildPerfTab;
+  BuildPluginManager;
 
   CCharSpeedButtonArray[1] := CChar1SpeedButton; CCharSpeedButtonArray[2] := CChar2SpeedButton;
   CCharSpeedButtonArray[3] := CChar3SpeedButton; CCharSpeedButtonArray[4] := CChar4SpeedButton;
@@ -3380,54 +4353,161 @@ begin
     +'.'+ inttostr(oviVersionInfo.dwMinorVersion)
     +'.'+ inttostr(oviVersionInfo.dwBuildNumber);
 
-  Caption := 'LCD Smartie ' + GetFmtFileVersion() + ' Setup';
+  Caption := 'LCD Smartie ' + GetFmtFileVersion() + ' Setup - ' + LimboDevEdition;
 
-  k := 0;
-  for i := 0 to 7 do
+  PixelEditor := TGlyphPixelEditor.Create(Self);
+  PixelEditor.Parent := Panel2;
+  PixelEditor.Align := alClient;
+  PixelEditor.TabStop := True;
+  PixelEditor.Hint := 'Click or drag to paint. Arrow keys move and Space toggles a pixel.';
+  PixelEditor.ShowHint := True;
+  PixelEditor.OnGlyphChange := CCharEditGridChange;
+
+  for k := 0 to High(SavedCustomCharButtons) do
   begin
-    for j := 0 to 4 do
+    SavedCustomCharButtons[k] := TSpeedButton.Create(Self);
+    with SavedCustomCharButtons[k] do
     begin
-      CustomCharCheckBoxes[k] := TCheckBox.create(nil);
-      CustomCharCheckBoxes[k].Parent := Panel2;
-      CustomCharCheckBoxes[k].Visible:=true;
-      CustomCharCheckBoxes[k].Top := 8 + (16 * i);
-      CustomCharCheckBoxes[k].Left := 16 + (16 * j);
-      CustomCharCheckBoxes[k].OnClick := CCharEditGridChange;
-      inc(k);
+      Parent := GlyphEditorScroll;
+      SetBounds(8 + 23 * (k mod 8), 285 + 23 * (k div 8), 22, 22);
+      GroupIndex := 1;
+      Hint := 'Load saved char ' + IntToStr(k + 1) + '. Drop a char here to save it.';
+      OnDragOver := GlyphDragOver;
+      OnDragDrop := GlyphDragDrop;
+      DragMode := dmAutomatic;
+      ShowHint := True;
+      Tag := k;
+      OnClick := SavedCustomCharButtonClick;
+    end;
+    CustomCharToButtonGlyph(SavedCustomCharButtons[k], config.SavedCustomChars[k]);
+  end;
+  for k := 1 to 8 do
+  begin
+    GlobalGlyphButtons[k] := TSpeedButton.Create(Self);
+    with GlobalGlyphButtons[k] do
+    begin
+      Parent := GlyphEditorScroll;
+      SetBounds(8 + 23 * (k - 1), 399, 22, 33);
+      Tag := k;
+      GroupIndex := 1;
+      Caption := IntToStr(k);
+      Layout := blGlyphTop;
+      Spacing := 1;
+      ShowHint := True;
+      OnClick := GlobalGlyphClick;
+      OnDragOver := GlyphDragOver;
+      OnDragDrop := GlyphDragDrop;
     end;
   end;
-
-  k := 0;
-  for i := 0 to 3 do
-  begin
-    for j := 0 to 7 do
+  RefreshGlobalGlyphs;
+  CustomCharGridMirrorSpeedButton.DragMode := dmAutomatic;
+  CustomCharGridMirrorSpeedButton.OnDragOver := GlyphDragOver;
+  CustomCharGridMirrorSpeedButton.OnDragDrop := GlyphDragDrop;
+  for k := 1 to 8 do
+    with CCharSpeedButtonArray[k] do
     begin
-      SavedCustomCharButtons[k] := TSpeedButton.create(nil);
-      SavedCustomCharButtons[k].Parent := CCharTabSheet;
-      SavedCustomCharButtons[k].Visible:=true;
-      SavedCustomCharButtons[k].Top := 168 + (24 * i);
-      SavedCustomCharButtons[k].Left := 8 + (24 * j);
-      SavedCustomCharButtons[k].ImageIndex:= 0;
-      SavedCustomCharButtons[k].GroupIndex:=1;
-      SavedCustomCharButtons[k].Hint := 'Each button is a save slot for easy access to your custom characters';
-      SavedCustomCharButtons[k].ShowHint := true;
-      // load customs
-      CustomCharToButtonGlyph(SavedCustomCharButtons[k], config.SavedCustomChars[k]);
-      SavedCustomCharButtons[k].OnClick := SavedCustomCharButtonClick;
-      inc(k);
+      OnDragOver := GlyphDragOver;
+      OnDragDrop := GlyphDragDrop;
     end;
+  for k := 1 to MaxLines do
+  begin
+    LineEditArray[k].OnDragOver := GlyphDragOver;
+    LineEditArray[k].OnDragDrop := GlyphDragDrop;
   end;
-  SavedCustomCharButtons[0].Down := true;
-  SavedCustomCharButtonClick(SavedCustomCharButtons[0]);
+  SelectGlyphDestination(gdSaved, 1);
+  PixelEditor.LoadGlyph(config.SavedCustomChars[0]);
 
+  PreviewGroup := TGroupBox.Create(Self);
+  PreviewGroup.Parent := WorkspacePanel;
+  PreviewGroup.Caption := 'Live LCD preview';
+  PreviewGroup.ParentBackground := False;
+  PreviewGroup.SetBounds(0, WorkspacePanel.Height - 120, WorkspacePanel.ClientWidth, 120);
+  PreviewGroup.Constraints.MinHeight := 76;
+  PreviewSplitter := TPanel.Create(Self);
+  PreviewSplitter.Name := 'PreviewSplitter';
+  PreviewSplitter.Caption := '';
+  PreviewSplitter.Parent := WorkspacePanel;
+  PreviewSplitter.SetBounds(0, PreviewGroup.Top - 6, WorkspacePanel.ClientWidth, 6);
+  PreviewSplitter.BevelOuter := bvLowered;
+  PreviewSplitter.Cursor := crVSplit;
+  PreviewSplitter.Hint := 'Drag to resize the screen editor and live preview.';
+  PreviewSplitter.ShowHint := True;
+  PreviewSplitter.OnMouseDown := PreviewSplitterMouseDown;
+  PreviewSplitter.OnMouseMove := PreviewSplitterMouseMove;
+  PreviewSplitter.OnMouseUp := PreviewSplitterMouseUp;
+
+  PreviewInfoLabel := TLabel.Create(Self);
+  PreviewInfoLabel.Parent := PreviewGroup;
+  PreviewInfoLabel.SetBounds(10, 4, Max(80, PreviewGroup.ClientWidth - 376), 17);
+  PreviewInfoLabel.AutoSize := False;
+  PreviewInfoLabel.Anchors := [akTop, akLeft, akRight];
+  PreviewInfoLabel.Caption := 'Selected screen';
+
+  PreviewAnimate := TCheckBox.Create(Self);
+  PreviewAnimate.Parent := PreviewGroup;
+  PreviewAnimate.Caption := 'Animate scroll';
+  PreviewAnimate.SetBounds(PreviewGroup.ClientWidth - 120, 2, 112, 19);
+  PreviewAnimate.Anchors := [akTop, akRight];
+  PreviewAnimate.Checked := True;
+  PreviewAnimate.Hint := 'Animate scrolling and flashing. Uncheck to inspect text from its starting position.';
+  PreviewAnimate.ShowHint := True;
+
+  PreviewRefreshButton := TButton.Create(Self);
+  PreviewRefreshButton.Parent := PreviewGroup;
+  PreviewRefreshButton.Caption := 'Refresh plugins';
+  PreviewRefreshButton.SetBounds(PreviewGroup.ClientWidth - 236, 0, 108, 24);
+  PreviewRefreshButton.Anchors := [akTop, akRight];
+  PreviewRefreshButton.Hint := 'Run the plugin functions used by this preview once, using the edited lines. The preview then keeps the returned values.';
+  PreviewRefreshButton.ShowHint := True;
+  PreviewRefreshButton.OnClick := PreviewRefreshPluginsClick;
+  {$IFDEF STANDALONESETUP}
+  PreviewRefreshButton.Enabled := False;
+  {$ENDIF}
+
+  PreviewZoom := TComboBox.Create(Self);
+  PreviewZoom.Parent := PreviewGroup;
+  PreviewZoom.Style := csDropDownList;
+  PreviewZoom.Items.Add('Fit');
+  PreviewZoom.Items.Add('1x');
+  PreviewZoom.Items.Add('2x');
+  PreviewZoom.Items.Add('3x');
+  PreviewZoom.Items.Add('4x');
+  PreviewZoom.ItemIndex := 0;
+  PreviewZoom.SetBounds(PreviewGroup.ClientWidth - 304, 0, 60, 23);
+  PreviewZoom.Anchors := [akTop, akRight];
+  PreviewZoom.Hint := 'Fit the whole LCD or zoom to inspect individual pixels.';
+  PreviewZoom.ShowHint := True;
+  PreviewZoom.OnChange := PreviewZoomChanged;
+
+  PreviewScroll := TScrollBox.Create(Self);
+  PreviewScroll.Parent := PreviewGroup;
+  PreviewScroll.SetBounds(4, 25, PreviewGroup.ClientWidth - 8,
+    Max(10, PreviewGroup.ClientHeight - 29));
+  PreviewScroll.Anchors := [akLeft, akTop, akRight, akBottom];
+  PreviewScroll.BorderStyle := bsNone;
+  PreviewScroll.HorzScrollBar.Tracking := True;
+  PreviewScroll.VertScrollBar.Tracking := True;
+  LCDPreview := TLCDPreview.Create(Self);
+  LCDPreview.Parent := PreviewScroll;
+  LCDPreview.Align := alClient;
+  LCDPreview.Hint := 'Uses the LCD pixel font and a separate char bank. No output is sent to the display.';
+  LCDPreview.ShowHint := True;
+
+  PreviewTimer := TTimer.Create(Self);
+  PreviewTimer.Enabled := False;
+  PreviewTimer.Interval := 200;
+  PreviewTimer.OnTimer := PreviewTimerTick;
+
+  LayoutScreenSections;
+  LayoutOtherTabs;
   SkinSelectComboBoxGetItems(nil);
   IconSelectComboBoxGetItems(nil);
   {$IF Defined(CPUX64)}
   ShowLegacyLoaderCheckbox.Visible := true;
   ShowLegacyLoaderCheckbox.Checked := config.ShowLegacyLoader;
 
-  Label80.Visible := true;
-  PluginTypeLabel.Visible := true;
+  Label80.Visible := false;
+  PluginTypeLabel.Visible := false;
   {$IFEND}
 end;
 
@@ -3450,6 +4530,7 @@ end;
 
 procedure TSetupForm.MainPageControlChange(Sender: TObject);
 begin
+  LayoutOtherTabs;
   if MainPageControl.ActivePage = ScreensTabSheet then
   begin
     if LeftPageControl.ActivePage = LCDFeaturesTabSheet then
@@ -3459,39 +4540,94 @@ begin
     end;
     GameServerEdit.Text := config.gameServer[ScreenSpinEdit.Value, 1];
     setupbutton := 1;
-    LineEditEnter(Line1MemoEdit);
+    LineEditEnter(LineEditArray[1]);
   end;
 end;
 
-procedure TSetupForm.ActionAddButtonClick(Sender: TObject);
-var
-  Selection: integer;
+function TSetupForm.InsertActionRow: Integer;
 begin
-  Selection := ActionsStringGrid.Selection.Top;
-  ActionsStringGrid.InsertColRow(false, Selection +1);
-  ActionsStringGrid.Cells[1, Selection +1] := 'if';
-  ActionsStringGrid.Cells[5, Selection +1] := 'then';
-  ActionsStringGrid.Cells[7, Selection +1] := 'True';
+  Result := 0;
+  if ActionsStringGrid.RowCount > MaxActions then Exit;
+  Result := EnsureRange(ActionsStringGrid.Selection.Top + 1, 1, ActionsStringGrid.RowCount);
+  ActionsStringGrid.InsertColRow(False, Result);
+  ActionsStringGrid.Cells[ActionModeColumn, Result] := 'Auto';
+  ActionsStringGrid.Cells[ActionEnabledColumn, Result] := 'True';
+end;
+
+procedure TSetupForm.UpdateActionMoveButtons;
+var Row: Integer;
+begin
+  if not Assigned(ActionMoveUpButton) or not Assigned(ActionMoveDownButton) then Exit;
+  Row := ActionsStringGrid.Row;
+  ActionMoveUpButton.Enabled := Row > 1;
+  ActionMoveDownButton.Enabled := (Row > 0) and (Row < ActionsStringGrid.RowCount - 1);
+end;
+
+function TSetupForm.MoveActionRow(Source, Destination: Integer): Boolean;
+begin
+  Result := (Source >= 1) and (Destination >= 1) and
+    (Source < ActionsStringGrid.RowCount) and (Destination < ActionsStringGrid.RowCount) and
+    (Source <> Destination);
+  if not Result then Exit;
+  ActionsStringGrid.EditorMode := False;
+  ActionsStringGrid.MoveColRow(False, Source, Destination);
+  ActionsStringGrid.Row := Destination;
+  UpdateActionMoveButtons;
+  UpdateActionDetails;
+end;
+
+procedure TSetupForm.ActionsStringGridRowMoved(Sender: TObject; IsColumn: Boolean;
+  FromIndex, ToIndex: Integer);
+var Row: Integer;
+begin
+  if IsColumn then Exit;
+  ActionMonitor := Default(TActionEvaluations);
+  for Row := 1 to ActionsStringGrid.RowCount - 1 do
+  begin
+    ActionsStringGrid.Cells[ActionLiveColumn, Row] := '';
+    ActionsStringGrid.Cells[ActionStateColumn, Row] := '';
+  end;
+  UpdateActionMoveButtons;
+  UpdateActionDetails;
+end;
+
+procedure TSetupForm.ActionMoveUpButtonClick(Sender: TObject);
+begin
+  MoveActionRow(ActionsStringGrid.Row, ActionsStringGrid.Row - 1);
+end;
+
+procedure TSetupForm.ActionMoveDownButtonClick(Sender: TObject);
+begin
+  MoveActionRow(ActionsStringGrid.Row, ActionsStringGrid.Row + 1);
+end;
+
+procedure TSetupForm.ActionAddButtonClick(Sender: TObject);
+var Row: Integer;
+begin
+  Row := InsertActionRow;
+  if Row > 0 then ActionsStringGrid.Row := Row;
+  UpdateActionMoveButtons;
 end;
 
 procedure TSetupForm.DuplicateActionButtonClick(Sender: TObject);
-var
-  Selection: integer;
+var Source, Dest, Column: Integer;
 begin
-  Selection := ActionsStringGrid.Selection.Top;
-  ActionsStringGrid.InsertColRow(false, Selection +1);
-  ActionsStringGrid.Cells[1, Selection +1] := 'if';
-  ActionsStringGrid.Cells[2, Selection +1] := ActionsStringGrid.Cells[2, Selection];
-  ActionsStringGrid.Cells[3, Selection +1] := ActionsStringGrid.Cells[3, Selection];
-  ActionsStringGrid.Cells[4, Selection +1] := ActionsStringGrid.Cells[4, Selection];
-  ActionsStringGrid.Cells[5, Selection +1] := 'then';
-  ActionsStringGrid.Cells[6, Selection +1] := ActionsStringGrid.Cells[6, Selection];
-  ActionsStringGrid.Cells[7, Selection +1] := ActionsStringGrid.Cells[7, Selection];
+  Source := ActionsStringGrid.Selection.Top;
+  if Source < 1 then Exit;
+  Dest := InsertActionRow;
+  if Dest = 0 then Exit;
+  for Column in [ActionVariableColumn, ActionOperatorColumn, ActionTargetColumn,
+    ActionModeColumn, ActionCommandColumn, ActionEnabledColumn] do
+    ActionsStringGrid.Cells[Column, Dest] := ActionsStringGrid.Cells[Column, Source];
+  ActionsStringGrid.Row := Dest;
+  UpdateActionMoveButtons;
 end;
 
 procedure TSetupForm.ActionDeleteButtonClick(Sender: TObject);
 begin
-  ActionsStringGrid.DeleteRow(ActionsStringGrid.Selection.Top);
+  if ActionsStringGrid.Selection.Top > 0 then ActionsStringGrid.DeleteRow(ActionsStringGrid.Selection.Top);
+  ActionMonitor := Default(TActionEvaluations);
+  UpdateActionMoveButtons;
 end;
 
 procedure TSetupForm.ButtonsListBoxClick(Sender: TObject);
@@ -3524,6 +4660,7 @@ end;
 procedure TSetupForm.ColorSchemeComboBoxChange(Sender: TObject);
 begin
   if ColorSchemeComboBox.ItemIndex < 0 then ColorSchemeComboBox.ItemIndex := 0;
+  UpdateMiscBarPreview(Sender);
 end;
 
 procedure UpdateSetupForm(cKey: char);
@@ -3571,8 +4708,10 @@ procedure TSetupForm.PluginListBoxMouseDown(Sender: TObject;
   Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
 var item:integer;
 begin
-  item:=PluginListBox.ItemAtPos(Point(X,Y),true);
-  if item>-1 then PluginListBox.Selected[item]:=true;
+  if Button <> mbRight then Exit;
+  item := PluginListBox.ItemAtPos(Point(X,Y), true);
+  if item < 0 then Exit;
+  PluginListBox.ItemIndex := item;
   PluginListBoxClick(nil);
 end;
 
@@ -3581,10 +4720,46 @@ procedure TSetupForm.HidePluginMenuItemClick(Sender: TObject);
 var
   hiddenDllsIni: TIniFile;
 begin
+  if (SelectedPluginName = '') or (PluginFileKind(SelectedPluginName) = pfSupport) then Exit;
   hiddenDllsIni := TIniFile.Create('plugins\Hidden.ini');
-  hiddenDllsIni.WriteString('HiddenDlls', ExtractFileName(PluginListBox.FileName), 'Hide');
+  hiddenDllsIni.WriteString('HiddenDlls', SelectedPluginName, 'Hide');
   hiddenDllsIni.Free;
   Btn_PluginRefreshClick(nil);
+end;
+
+procedure TSetupForm.UpdateScreenFilterIndicator;
+var
+  Active: Boolean;
+begin
+  Active := True;
+  if HideScreenNoTextMenuItem.Checked then
+    Label81.Caption := 'Configured screens'
+  else if HideScreensWithTextMenuItem.Checked then
+    Label81.Caption := 'Empty screens'
+  else if HideNotEnabledMenuItem.Checked then
+    Label81.Caption := 'Enabled screens'
+  else if HideEnabledMenuItem.Checked then
+    Label81.Caption := 'Disabled screens'
+  else
+  begin
+    Label81.Caption := 'All screens';
+    Active := False;
+  end;
+
+  if Active then
+  begin
+    Label82.Font.Style := [fsBold];
+    Label81.Font.Style := [fsBold];
+    Label81.Font.Color := clBlue;
+    ScreenSpinEdit.Font.Style := [fsBold];
+  end
+  else
+  begin
+    Label82.Font.Style := [];
+    Label81.Font.Style := [];
+    Label81.Font.Color := clWindowText;
+    ScreenSpinEdit.Font.Style := [];
+  end;
 end;
 
 procedure TSetupForm.HideScreenNoTextMenuItemClick(Sender: TObject);
@@ -3592,7 +4767,7 @@ begin
   HideScreensWithTextMenuItem.Checked := false;
   HideNotEnabledMenuItem.Checked := false;
   HideEnabledMenuItem.Checked := false;
-  if HideScreenNoTextMenuItem.Checked then Label81.Caption := 'Configured screens' else Label81.Caption := 'All screens'
+  UpdateScreenFilterIndicator;
 end;
 
 procedure TSetupForm.HideScreensWithTextMenuItemClick(Sender: TObject);
@@ -3600,7 +4775,7 @@ begin
   HideScreenNoTextMenuItem.Checked := false;
   HideNotEnabledMenuItem.Checked := false;
   HideEnabledMenuItem.Checked := false;
-  if HideScreensWithTextMenuItem.Checked then Label81.Caption := 'Empty screens' else Label81.Caption := 'All screens'
+  UpdateScreenFilterIndicator;
 end;
 
 procedure TSetupForm.HideNotEnabledMenuItemClick(Sender: TObject);
@@ -3608,7 +4783,7 @@ begin
   HideScreensWithTextMenuItem.Checked := false;
   HideScreenNoTextMenuItem.Checked := false;
   HideEnabledMenuItem.Checked := false;
-  if HideNotEnabledMenuItem.Checked then Label81.Caption := 'Enabled screens' else Label81.Caption := 'All screens'
+  UpdateScreenFilterIndicator;
 end;
 
 procedure TSetupForm.HideEnabledMenuItemClick(Sender: TObject);
@@ -3616,7 +4791,7 @@ begin
   HideScreensWithTextMenuItem.Checked := false;
   HideScreenNoTextMenuItem.Checked := false;
   HideNotEnabledMenuItem.Checked := false;
-  if HideEnabledMenuItem.Checked then Label81.Caption := 'Disabled screens' else Label81.Caption := 'All screens'
+  UpdateScreenFilterIndicator;
 end;
 
 // unhide an item
@@ -3624,8 +4799,9 @@ procedure TSetupForm.UnHidePluginMenuItemClick(Sender: TObject);
 var
   hiddenDllsIni: TIniFile;
 begin
+  if (SelectedPluginName = '') or (PluginFileKind(SelectedPluginName) = pfSupport) then Exit;
   hiddenDllsIni := TIniFile.Create('plugins\Hidden.ini');
-  hiddenDllsIni.DeleteKey('HiddenDlls', ExtractFileName(PluginListBox.FileName));
+  hiddenDllsIni.DeleteKey('HiddenDlls', SelectedPluginName);
   hiddenDllsIni.Free;
   Btn_PluginRefreshClick(nil);
 end;
@@ -3646,73 +4822,453 @@ begin
   Btn_PluginRefreshClick(nil);
 end;
 
+procedure TSetupForm.ShowSupportingLibrariesClick(Sender: TObject);
+begin
+  ShowSupportingLibrariesMenuItem.Checked := not ShowSupportingLibrariesMenuItem.Checked;
+  FilterPluginList;
+end;
+
+procedure TSetupForm.BuildPluginManager;
+var I: Integer;
+  function NewLabel(Parent: TWinControl; const Title: String): TLabel;
+  begin
+    Result := TLabel.Create(Self);
+    Result.Parent := Parent;
+    Result.AutoSize := False;
+    Result.Layout := tlCenter;
+    Result.Caption := Title;
+  end;
+begin
+  FPluginLoading := True;
+  try
+    Label73.Visible := False;
+    Label74.Visible := False;
+    Label80.Visible := False;
+    PluginDeveloperLabel.Visible := False;
+    PluginVersionLabel.Visible := False;
+    PluginTypeLabel.Visible := False;
+    PluginSearchLabel := NewLabel(PluginsTabSheet, 'Search');
+    PluginSearchEdit := TEdit.Create(Self);
+    PluginSearchEdit.Parent := PluginsTabSheet;
+    PluginSearchEdit.Name := 'PluginSearchEdit';
+    PluginSearchEdit.Text := '';
+    PluginSearchEdit.TextHint := 'Search plugins...';
+    PluginSearchEdit.OnChange := PluginSearchChanged;
+    PluginSearchEdit.AccessibleName := 'Search plugins';
+    PluginV1Filter := TCheckBox.Create(Self);
+    PluginV1Filter.Parent := PluginsTabSheet;
+    PluginV1Filter.Name := 'PluginV1Filter';
+    PluginV1Filter.Caption := 'V1';
+    PluginV1Filter.Checked := True;
+    PluginV1Filter.Hint := 'Show plugins using the original numbered-function API.';
+    PluginV1Filter.ShowHint := True;
+    PluginV1Filter.OnChange := PluginSearchChanged;
+    PluginV2Filter := TCheckBox.Create(Self);
+    PluginV2Filter.Parent := PluginsTabSheet;
+    PluginV2Filter.Name := 'PluginV2Filter';
+    PluginV2Filter.Caption := 'V2';
+    PluginV2Filter.Checked := True;
+    PluginV2Filter.Hint := 'Show plugins declaring V2 capabilities, including guided function and parameter descriptions.';
+    PluginV2Filter.ShowHint := True;
+    PluginV2Filter.OnChange := PluginSearchChanged;
+    PluginStatusLabel := NewLabel(PluginsTabSheet, 'Select a plugin');
+    PluginStatusLabel.Name := 'PluginHealthStatus';
+    PluginStatusLabel.Font.Style := [fsBold];
+    PluginStatusLabel.ShowHint := True;
+    PluginMetadataLabel := NewLabel(PluginsTabSheet, '');
+    PluginMetadataLabel.ShowHint := True;
+    PluginExamplesLabel := NewLabel(PluginsTabSheet, 'Examples and usage');
+    PluginExamplesLabel.Font.Style := [fsBold];
+    PluginV2Panel := TPanel.Create(Self);
+    PluginV2Panel.Parent := PluginsTabSheet;
+    PluginV2Panel.Name := 'PluginV2Panel';
+    PluginV2Panel.BevelOuter := bvNone;
+    PluginV2Panel.Visible := False;
+    PluginFunctionLabel := NewLabel(PluginV2Panel, 'Function');
+    PluginFunctionLabel.Font.Style := [fsBold];
+    PluginFunctionCombo := TComboBox.Create(Self);
+    PluginFunctionCombo.Parent := PluginV2Panel;
+    PluginFunctionCombo.Name := 'PluginFunctionCombo';
+    PluginFunctionCombo.Style := csDropDownList;
+    PluginFunctionCombo.OnChange := PluginFunctionChanged;
+    PluginFunctionCombo.AccessibleName := 'Plugin function';
+    PluginAliasCheck := TCheckBox.Create(Self);
+    PluginAliasCheck.Parent := PluginV2Panel;
+    PluginAliasCheck.Name := 'PluginAliasCheck';
+    PluginAliasCheck.Caption := 'Use name';
+    PluginAliasCheck.ShowHint := True;
+    PluginAliasCheck.Visible := False;
+    PluginAliasCheck.OnChange := PluginParameterChanged;
+    PluginFunctionDescription := NewLabel(PluginV2Panel, '');
+    PluginFunctionDescription.WordWrap := True;
+    PluginFunctionDescription.ShowHint := True;
+    for I := 0 to 1 do
+    begin
+      PluginParameterLabels[I] := NewLabel(PluginV2Panel, '');
+      PluginParameterLabels[I].ShowHint := True;
+      PluginParameterEdits[I] := TEdit.Create(Self);
+      PluginParameterEdits[I].Parent := PluginV2Panel;
+      PluginParameterEdits[I].Name := 'PluginParameterEdit' + IntToStr(I + 1);
+      PluginParameterEdits[I].ShowHint := True;
+      PluginParameterEdits[I].OnChange := PluginParameterChanged;
+      PluginParameterChoices[I] := TComboBox.Create(Self);
+      PluginParameterChoices[I].Parent := PluginV2Panel;
+      PluginParameterChoices[I].Name := 'PluginParameterChoice' + IntToStr(I + 1);
+      PluginParameterChoices[I].Style := csDropDown;
+      PluginParameterChoices[I].ShowHint := True;
+      PluginParameterChoices[I].OnChange := PluginParameterChanged;
+    end;
+    PluginArgumentNotice := NewLabel(PluginV2Panel, '');
+    PluginArgumentNotice.ShowHint := True;
+    PluginArgumentNotice.Font.Color := clGrayText;
+    PluginDemoListBox.Parent := PluginsTabSheet;
+    PluginDemoListBox.Align := alNone;
+    PluginDemoListBox.Anchors := [akTop, akLeft];
+    PluginsTabSheet.OnResize := LayoutPluginManager;
+    PluginStatusTimer := TTimer.Create(Self);
+    PluginStatusTimer.Enabled := False;
+    PluginStatusTimer.Interval := 1000;
+    PluginStatusTimer.OnTimer := PluginStatusTick;
+    LayoutPluginManager(nil);
+  finally FPluginLoading := False; end;
+  ClearPluginDetails;
+end;
+
+procedure TSetupForm.LayoutPluginManager(Sender: TObject);
+var W, H, ListHeight, Y, I, PW, X: Integer;
+begin
+  if not Assigned(PluginExamplesLabel) then Exit;
+  W := Max(100, PluginsTabSheet.ClientWidth);
+  H := PluginsTabSheet.ClientHeight;
+  Btn_PluginRefresh.SetBounds(3, 2, 64, 29);
+  PluginDiagnosticsButton.SetBounds(70, 2, 84, 29);
+  OpenPluginFolderButton.SetBounds(W - 53, 2, 50, 29);
+  PluginSearchLabel.SetBounds(5, 35, 44, 25);
+  PluginSearchEdit.SetBounds(52, 35, Max(35, W - 151), 25);
+  PluginV1Filter.SetBounds(W - 94, 35, 44, 25);
+  PluginV2Filter.SetBounds(W - 48, 35, 44, 25);
+  PluginListBox.Anchors := [akTop, akLeft];
+  if PluginV2Panel.Visible then ListHeight := EnsureRange((H - 145) div 3, 65, 155)
+  else ListHeight := EnsureRange(H div 3, 90, 205);
+  PluginListBox.SetBounds(3, 63, W - 6, ListHeight);
+  Y := 63 + ListHeight + 3;
+  PluginStatusLabel.SetBounds(5, Y, W - 10, 21);
+  PluginMetadataLabel.SetBounds(5, Y + 22, W - 10, 20);
+  Inc(Y, 44);
+  if PluginV2Panel.Visible then
+  begin
+    PluginV2Panel.SetBounds(3, Y, W - 6, 145);
+    PluginFunctionLabel.SetBounds(2, 0, 62, 25);
+    PluginFunctionCombo.SetBounds(68, 0, W - 77, 25);
+    PluginFunctionDescription.SetBounds(2, 27, W - 10, 41);
+    PW := (W - 16) div 2;
+    for I := 0 to 1 do
+    begin
+      X := 2 + I * (PW + 4);
+      PluginParameterLabels[I].SetBounds(X, 70, PW, 20);
+      PluginParameterEdits[I].SetBounds(X, 91, PW, 25);
+      PluginParameterChoices[I].SetBounds(X, 91, PW, 25);
+    end;
+    if PluginAliasCheck.Visible then
+    begin
+      PluginArgumentNotice.SetBounds(2, 118, W - 106, 23);
+      PluginAliasCheck.SetBounds(W - 101, 118, 91, 23);
+    end
+    else PluginArgumentNotice.SetBounds(2, 118, W - 10, 23);
+    Inc(Y, 145);
+  end;
+  PluginExamplesLabel.SetBounds(5, Y, W - 10, 20);
+  PluginDemoListBox.SetBounds(3, Y + 22, W - 6, Max(30, H - Y - 25));
+end;
+
+function TSetupForm.SelectedPluginName: String;
+begin
+  Result := '';
+  if (PluginListBox.ItemIndex >= 0) and (PluginListBox.ItemIndex < PluginListBox.Items.Count) then
+    Result := ExtractFileName(PluginListBox.Items[PluginListBox.ItemIndex]);
+end;
+
 procedure TSetupForm.PluginListBoxDrawItem(Control: TWinControl; Index: Integer;
   Rect: TRect; State: TOwnerDrawState);
-var
-  ListBox: TFileListBox;
-  Canvas: TCanvas;
-  hiddenDllsIni: TIniFile;
-  slhiddenDlls: TStringList;
-  j: integer;
+var Canvas: TCanvas; Status, Name, APIText: String; NameRect, StatusRect, APIRect: TRect;
+    Catalog: TPluginFileInfo; PreviousStyle: TFontStyles;
 begin
-  ListBox := Control as TFileListBox;
+  if (Index < 0) or (Index >= PluginListBox.Items.Count) then Exit;
   Canvas := PluginListBox.Canvas;
   Canvas.FillRect(Rect);
-  hiddenDllsIni := TIniFile.Create('plugins\Hidden.ini');
-  slhiddenDlls := TStringList.Create;
-  hiddenDllsIni.ReadSection('HiddenDlls', slhiddenDlls);
-  hiddenDllsIni.Free;
-  Canvas.Font.Color := clBlack;
-  for j := 0 to slhiddenDlls.Count -1 do
-    if ListBox.Items[Index] = slhiddenDlls[j] then
-    begin
-      Canvas.Font.Color := clGray;
-      Break;
+  Name := PluginListBox.Items[Index];
+  Catalog := PluginCatalogInfo(Name);
+  if Catalog.Kind = pfSupport then Status := 'Library'
+  else Status := LCDSmartieDisplayForm.Data.GetPluginStatus(Name);
+  if Pos('Unavailable:', Status) = 1 then Status := 'Unavailable'
+  else if Pos('Ready', Status) = 1 then
+  begin
+    if Pos('Last error:', Status) > 0 then Status := 'Last error'
+    else Status := 'Ready';
+  end
+  else if Status = 'Library' then Status := 'Library'
+  else if Catalog.Kind = pfUnknown then Status := 'Unclassified'
+  else Status := 'Not loaded';
+  NameRect := Rect;
+  NameRect.Right := Max(NameRect.Left, NameRect.Right - 127);
+  APIRect := Rect;
+  APIRect.Left := NameRect.Right + 3;
+  APIRect.Right := Min(Rect.Right, APIRect.Left + 33);
+  StatusRect := Rect;
+  StatusRect.Left := APIRect.Right + 3;
+  if odSelected in State then Canvas.Font.Color := clHighlightText
+  else if Assigned(FHiddenPlugins) and (FHiddenPlugins.IndexOf(Name) >= 0) then Canvas.Font.Color := clGrayText
+  else Canvas.Font.Color := clWindowText;
+  Canvas.TextRect(NameRect, NameRect.Left + 2, Rect.Top, Name);
+  APIText := '';
+  if Catalog.Kind <> pfSupport then
+    case Catalog.Protocol of
+      ppV1: APIText := 'V1';
+      ppV2: APIText := 'V2';
+      ppUnknown: APIText := '?';
     end;
+  PreviousStyle := Canvas.Font.Style;
+  Canvas.Font.Style := PreviousStyle + [fsBold];
+  if not (odSelected in State) then
+    if Catalog.Protocol = ppV2 then Canvas.Font.Color := $00A05010
+    else Canvas.Font.Color := clGrayText;
+  Canvas.TextRect(APIRect, APIRect.Left, Rect.Top, APIText);
+  Canvas.Font.Style := PreviousStyle;
+  if not (odSelected in State) then
+  begin
+    if Status = 'Ready' then Canvas.Font.Color := $00006020
+    else if (Status = 'Unavailable') or (Status = 'Last error') then Canvas.Font.Color := clMaroon
+    else Canvas.Font.Color := clGrayText;
+  end;
+  Canvas.TextRect(StatusRect, StatusRect.Left, Rect.Top, Status);
+  if odFocused in State then Canvas.DrawFocusRect(Rect);
+end;
 
-  Canvas.TextOut(Rect.Left, Rect.Top, ListBox.Items[Index]);
+function TSetupForm.PluginCatalogInfo(const Name: String): TPluginFileInfo;
+var I: Integer; Entry: TPluginCatalogEntry;
+begin
+  Result.Kind := pfUnknown;
+  Result.Protocol := ppUnknown;
+  if not Assigned(FPluginKinds) or (Name = '') then Exit;
+  I := FPluginKinds.IndexOf(Name);
+  if I >= 0 then Exit(TPluginCatalogEntry(FPluginKinds.Objects[I]).Info);
+  Result := InspectPluginFile(ExtractFilePath(Application.ExeName) + 'plugins\' + Name);
+  Entry := TPluginCatalogEntry.Create;
+  Entry.Info := Result;
+  FPluginKinds.AddObject(Name, Entry);
+end;
 
-  if odFocused in State then
-    Canvas.DrawFocusRect(Rect);
+function TSetupForm.PluginFileKind(const Name: String): TPluginFileKind;
+begin
+  Result := PluginCatalogInfo(Name).Kind;
+end;
+
+function TSetupForm.PluginProtocolLabel(const Name: String): String;
+var Info: TPluginFileInfo;
+begin
+  Info := PluginCatalogInfo(Name);
+  if Info.Kind = pfSupport then Exit('');
+  case Info.Protocol of
+    ppV1: Result := 'V1';
+    ppV2: Result := 'V2';
+  else Result := 'API unknown';
+  end;
+end;
+
+procedure TSetupForm.FilterPluginList;
+var Previous, Search, Name: String; I, Row: Integer; Catalog: TPluginFileInfo;
+    MatchesProtocol: Boolean;
+begin
+  Previous := SelectedPluginName;
+  Search := UTF8LowerCase(Trim(PluginSearchEdit.Text));
+  FPluginLoading := True;
+  FHiddenLibraryCount := 0;
+  PluginListBox.Items.BeginUpdate;
+  try
+    PluginListBox.Directory := '.';
+    PluginListBox.Directory := ExtractFilePath(ParamStr(0)) + 'plugins\';
+    PluginListBox.Refresh;
+    for I := PluginListBox.Count - 1 downto 0 do
+    begin
+      Name := PluginListBox.Items[I];
+      Catalog := PluginCatalogInfo(Name);
+      case Catalog.Protocol of
+        ppV1: MatchesProtocol := PluginV1Filter.Checked;
+        ppV2: MatchesProtocol := PluginV2Filter.Checked;
+      else MatchesProtocol := PluginV1Filter.Checked and PluginV2Filter.Checked;
+      end;
+      // The explicit supporting-library option is independent of the API filters.
+      if Catalog.Kind = pfSupport then MatchesProtocol := True;
+      if (Catalog.Kind = pfSupport) and not ShowSupportingLibrariesMenuItem.Checked then
+      begin
+        Inc(FHiddenLibraryCount);
+        PluginListBox.Items.Delete(I);
+      end
+      else if not MatchesProtocol or
+        ((Catalog.Kind <> pfSupport) and (not ShowHiddenPlugins) and (FHiddenPlugins.IndexOf(Name) >= 0)) or
+        ((Search <> '') and (Pos(Search, UTF8LowerCase(Name)) = 0)) then
+          PluginListBox.Items.Delete(I);
+    end;
+    Row := PluginListBox.Items.IndexOf(Previous);
+    PluginListBox.ItemIndex := Row;
+  finally
+    PluginListBox.Items.EndUpdate;
+    FPluginLoading := False;
+  end;
+  if Row < 0 then ClearPluginDetails
+  else PluginStatusTick(nil);
+  if FHiddenLibraryCount > 0 then
+    PluginListBox.Hint := IntToStr(FHiddenLibraryCount) +
+      ' supporting libraries hidden. Right-click and choose Show supporting libraries.';
+
 end;
 
 procedure TSetupForm.Btn_PluginRefreshClick(Sender: TObject);
-var
-  hiddenDllsIni: TIniFile;
-  slhiddenDlls: TStringList;
-  i, j: integer;
+var HiddenIni: TIniFile;
 begin
-  hiddenDllsIni := TIniFile.Create('plugins\Hidden.ini');
-  slhiddenDlls := TStringList.Create;
-  hiddenDllsIni.ReadSection('HiddenDlls', slhiddenDlls);
-  hiddenDllsIni.Free;
+  if not Assigned(FHiddenPlugins) then
+  begin
+    FHiddenPlugins := TStringList.Create;
+    FHiddenPlugins.CaseSensitive := False;
+  end;
+  if not Assigned(FPluginKinds) then
+  begin
+    FPluginKinds := TStringList.Create;
+    FPluginKinds.OwnsObjects := True;
+    FPluginKinds.CaseSensitive := False;
+    FPluginKinds.Sorted := True;
+  end;
+  FPluginKinds.Clear;
+  HiddenIni := TIniFile.Create('plugins\Hidden.ini');
+  try
+    FHiddenPlugins.Clear;
+    HiddenIni.ReadSection('HiddenDlls', FHiddenPlugins);
+  finally HiddenIni.Free; end;
+  FilterPluginList;
+  if (Sender = Btn_PluginRefresh) and (SelectedPluginName <> '') then
+  begin
+    FPluginMetadataName := '';
+    PluginListBoxClick(nil);
+  end;
+end;
 
-  PluginListBox.Directory := '.';
-  PluginListBox.Directory := ExtractFilePath(ParamStr(0)) + 'plugins\';
-  PluginListBox.Refresh;
+procedure TSetupForm.PluginSearchChanged(Sender: TObject);
+begin
+  if not FPluginLoading and Assigned(FHiddenPlugins) then FilterPluginList;
+end;
 
-  if  not ShowHiddenPlugins then
-  For i := PluginListBox.Count - 1 downto 0  do
-    for j := 0 to slhiddenDlls.Count -1 do
-      if PluginListBox.Items[i] = slhiddenDlls[j] then
-           PluginListBox.Items.Delete(i);
+procedure TSetupForm.ClearPluginDetails;
+begin
+  FPluginLoading := True;
+  try
+    FPluginMetadataName := '';
+    FPluginDescriptions := nil;
+    if Assigned(PluginV2Panel) then
+    begin
+      PluginV2Panel.Visible := False;
+      PluginFunctionCombo.Clear;
+      LayoutPluginManager(nil);
+    end;
+    PluginDemoListBox.Clear;
+    FPluginFunctionCount := 0;
+    FPluginDefaultFunction := '1';
+    RestartPluginMenuItem.Enabled := False;
+    DirectPluginMenuItem.Enabled := False;
+    HidePluginMenuItem.Enabled := False;
+    UnHidePluginMenuItem.Enabled := False;
+    PluginStatusLabel.Caption := 'Select a plugin';
+    PluginStatusLabel.Font.Color := clWindowText;
+    PluginMetadataLabel.Caption := '';
+    if LeftPageControl.ActivePage = PluginsTabSheet then VariableEdit.Text := NoVariable;
+  finally FPluginLoading := False; end;
+end;
 
+procedure TSetupForm.PluginStatusTick(Sender: TObject);
+var Name, Status, ShortStatus: String; P: Integer;
+begin
+  if not Assigned(PluginStatusLabel) or not Assigned(LCDSmartieDisplayForm.Data) then Exit;
+  PluginListBox.Invalidate;
+  Name := SelectedPluginName;
+  if Name = '' then Exit;
+  if PluginFileKind(Name) = pfSupport then
+  begin
+    PluginStatusLabel.Caption := 'Supporting library';
+    PluginStatusLabel.Font.Color := clGrayText;
+    PluginStatusLabel.Hint := 'No supported Smartie function exports or managed LCDSmartie class.';
+    PluginListBox.Hint := Name + LineEnding + PluginStatusLabel.Hint;
+    Exit;
+  end;
+  Status := LCDSmartieDisplayForm.Data.GetPluginStatus(Name);
+  ShortStatus := Status;
+  if Pos('Unavailable:', Status) = 1 then
+  begin
+    ShortStatus := 'Unavailable - see diagnostics';
+    PluginStatusLabel.Font.Color := clMaroon;
+  end
+  else if Pos('Ready', Status) = 1 then
+  begin
+    if Pos('Last error:', Status) > 0 then
+    begin ShortStatus := 'Ready - last call reported an error'; PluginStatusLabel.Font.Color := clMaroon; end
+    else
+    begin
+      P := Pos(' | PID', Status);
+      if P > 0 then ShortStatus := Copy(Status, 1, P - 1);
+      if FPluginFunctionCount > 0 then
+        ShortStatus := ShortStatus + ' | ' + IntToStr(FPluginFunctionCount) + ' functions';
+      PluginStatusLabel.Font.Color := $00006020;
+    end;
+  end
+  else PluginStatusLabel.Font.Color := clGrayText;
+  if PluginStatusLabel.Caption <> ShortStatus then PluginStatusLabel.Caption := ShortStatus;
+  PluginStatusLabel.Hint := Status;
+  PluginListBox.Hint := Name + LineEnding + Status;
+  case PluginCatalogInfo(Name).Protocol of
+    ppV1: PluginListBox.Hint := PluginListBox.Hint + LineEnding + 'V1 - original plugin API';
+    ppV2: PluginListBox.Hint := PluginListBox.Hint + LineEnding + 'V2 - declares structured plugin information';
+  else PluginListBox.Hint := PluginListBox.Hint + LineEnding + 'API version could not be determined without loading.';
+  end;
+  if FHiddenLibraryCount > 0 then
+    PluginListBox.Hint := PluginListBox.Hint + LineEnding +
+      IntToStr(FHiddenLibraryCount) + ' supporting libraries hidden (right-click to show).';
 end;
 
 procedure TSetupForm.PluginListBoxClick(Sender: TObject);
 var
   PluginName, Reply, TextFileName, tfcLine: string;
   GotInfo, GotDemo: boolean;
+  ErrorText: String;
   TextFileContent: TStrings;
   i, indexStart, indexEnd, p: integer;
-  InfoList: TStringList;
+  InfoList, Functions: TStringList;
   infoType: string;
 begin
   GotInfo := false;
   GotDemo := false;
   infoType := 'None';
-  PluginName := ExtractFileName(PluginListBox.FileName);
+  if FPluginLoading then Exit;
+  PluginName := SelectedPluginName;
+  if PluginName = '' then begin ClearPluginDetails; Exit; end;
+  if SameText(FPluginMetadataName, PluginName) then begin PluginStatusTick(nil); Exit; end;
+  ClearPluginDetails;
+  FPluginMetadataName := PluginName;
+  if PluginFileKind(PluginName) = pfSupport then
+  begin
+    PluginMetadataLabel.Caption := 'Dependency DLL';
+    PluginDemoListBox.Items.Add('This is a supporting library.');
+    PluginDemoListBox.Items.Add('No Smartie plugin functions detected.');
+    VariableEdit.Text := NoVariable;
+    PluginStatusTick(nil);
+    Exit;
+  end;
+  RestartPluginMenuItem.Enabled := True;
+  DirectPluginMenuItem.Enabled := True;
+  HidePluginMenuItem.Enabled := True;
+  UnHidePluginMenuItem.Enabled := True;
+  FPluginLoading := True;
+  try
+  ErrorText := '';
   PluginDemoListBox.Clear;
+  DirectPluginMenuItem.Checked := LCDSmartieDisplayForm.Data.PluginDirect(PluginName);
 
   try
     LCDSmartieDisplayForm.Data.FindPlugin(PluginName);
@@ -3729,7 +5285,8 @@ begin
 
     if not (reply = '') then begin
       InfoList := TStringList.Create;
-      InfoList.AddDelimitedText(reply, #10, true);
+      try
+        InfoList.AddDelimitedText(reply, #10, true);
 
       for i := 0 to InfoList.Count - 1 do begin
         tfcLine := lowercase(InfoList[i]);
@@ -3737,25 +5294,26 @@ begin
         if p > 0 then begin
           p := pos(':', tfcLine);
           reply := copy(InfoList[i], p+1, length(InfoList[i]) - p + 1);
-          if reply[1] = ' ' then
+          if (reply <> '') and (reply[1] = ' ') then
             delete(reply, 1, 1);
-          PluginDeveloperLabel.Caption := reply;
+          PluginDeveloperLabel.Caption := Trim(reply);
         end;
         p := pos('ver', tfcLine);
         if p > 0 then begin
           p := pos(':', tfcLine);
           reply := copy(InfoList[i], p+1, length(InfoList[i]) - p + 1);
-          if reply[1] = ' ' then
+          if (reply <> '') and (reply[1] = ' ') then
             delete(reply, 1, 1);
-          PluginVersionLabel.Caption := reply;
+          PluginVersionLabel.Caption := Trim(reply);
         end;
       end;
+      finally InfoList.Free; end;
       GotInfo := true;
       infoType := 'Dll';
     end;
   except
       on E: Exception do
-          showmessage('Plugin '+PluginName+ E.Message);
+          ErrorText := E.Message;
   end;
 
   try
@@ -3767,21 +5325,25 @@ begin
     end;
   except
     on E: Exception do
-      showmessage('Plugin '+PluginName+ E.Message);
+      ErrorText := E.Message;
   end;
 
-  if (GotInfo = false) and (GotDemo = false) then
+  if not GotInfo or not GotDemo then
   begin
     // we can try reading the info and demos from a .txt file
     TextFileName := 'plugins\'+ExtractFileNameOnly(PluginName)+'.txt';
     if FileExists(TextFileName, false) then
     begin
       TextFileContent := TStringlist.Create;
-      TextFileContent.LoadFromFile(TextFileName);
+      try
+        try
+          TextFileContent.LoadFromFile(TextFileName);
+        except on E: Exception do ErrorText := E.Message; end;
       indexStart := TextFileContent.IndexOf('[[INFO]]');
-      indexEnd := TextFileContent.IndexOf('[[END]]', indexStart);
+      indexEnd := -1;
+      if indexStart >= 0 then indexEnd := TextFileContent.IndexOf('[[END]]', indexStart);
 
-      if not ((indexEnd < 0) or (indexStart < 0) or ( indexEnd < indexStart)) then
+      if not GotInfo and not ((indexEnd < 0) or (indexStart < 0) or ( indexEnd < indexStart)) then
       begin
         for i := indexStart+1 to  indexEnd - 1 do
         begin
@@ -3790,17 +5352,17 @@ begin
           if p > 0 then begin
             p := pos(':', tfcLine);
             reply := copy(TextFileContent[i], p+1, length(TextFileContent[i]) - p + 1);
-            if reply[1] = ' ' then
+            if (reply <> '') and (reply[1] = ' ') then
                delete(reply, 1, 1);
-            PluginDeveloperLabel.Caption := reply;
+            PluginDeveloperLabel.Caption := Trim(reply);
           end;
           p := pos('ver', tfcLine);
           if p > 0 then begin
             p := pos(':', tfcLine);
             reply := copy(TextFileContent[i], p+1, length(TextFileContent[i]) - p + 1);
-            if reply[1] = ' ' then
+            if (reply <> '') and (reply[1] = ' ') then
               delete(reply, 1, 1);
-            PluginVersionLabel.Caption := reply;
+            PluginVersionLabel.Caption := Trim(reply);
           end;
         end;
         GotInfo := true;
@@ -3808,8 +5370,9 @@ begin
       end;
 
       indexStart := TextFileContent.IndexOf('[[DEMO]]', 0);
-      indexEnd := TextFileContent.IndexOf('[[END]]', indexStart);
-      if not ((indexEnd < 0) or (indexStart < 0) or ( indexEnd < indexStart)) then
+      indexEnd := -1;
+      if indexStart >= 0 then indexEnd := TextFileContent.IndexOf('[[END]]', indexStart);
+      if not GotDemo and not ((indexEnd < 0) or (indexStart < 0) or ( indexEnd < indexStart)) then
       begin
         for i := indexStart+1 to indexEnd - 1 do
         begin
@@ -3818,20 +5381,206 @@ begin
         GotDemo := true;
         infoType := 'Text';
       end;
-      TextFileContent.Free;
+      finally TextFileContent.Free; end;
     end;
   end;
 
   // type label
   case LCDSmartieDisplayForm.Data.GetPluginArch(PluginName) of
     0: PluginTypeLabel.Caption := 'N/A';
-    1: PluginTypeLabel.Caption := '64 bit';
-    2: PluginTypeLabel.Caption := '32 bit';
-    3: PluginTypeLabel.Caption := 'DotNet';
+    1: PluginTypeLabel.Caption := '64-bit';
+    2: PluginTypeLabel.Caption := '32-bit';
+    3: PluginTypeLabel.Caption := '.NET Framework';
+    4: PluginTypeLabel.Caption := '.NET 10 host';
   end;
 
-  PluginListBox.Hint := 'Name: ' + PluginName + #13#10 + 'Type: ' +
-  PluginTypeLabel.Caption + #13#10' Info source: ' + infoType;
+  PluginTypeLabel.Hint := LCDSmartieDisplayForm.Data.GetPluginStatus(PluginName);
+  PluginTypeLabel.ShowHint := True;
+  if (ErrorText <> '') and (PluginTypeLabel.Caption = 'N/A') then PluginTypeLabel.Caption := 'Unavailable';
+  PluginListBox.Hint := 'Name: ' + PluginName + LineEnding + 'Type: ' +
+    PluginTypeLabel.Caption + LineEnding + 'Info source: ' + infoType + LineEnding +
+    PluginTypeLabel.Hint;
+  if ErrorText <> '' then PluginListBox.Hint := PluginListBox.Hint + LineEnding + ErrorText;
+  Functions := TStringList.Create;
+  try
+    Functions.Delimiter := ',';
+    Functions.StrictDelimiter := True;
+    try
+      Functions.DelimitedText := LCDSmartieDisplayForm.Data.GetPluginFunctions(PluginName);
+      FPluginFunctionCount := Functions.Count;
+      if Functions.Count > 0 then
+      begin
+        FPluginDefaultFunction := Functions[0];
+        LoadPluginDescriptions(PluginName);
+      end;
+    except
+      on E: Exception do
+      begin
+        if FPluginFunctionCount = 0 then FPluginDefaultFunction := '1';
+      end;
+    end;
+  finally Functions.Free; end;
+  PluginMetadataLabel.Caption := PluginProtocolLabel(PluginName) + ' | ' + PluginTypeLabel.Caption;
+  if PluginVersionLabel.Caption <> 'N/A' then PluginMetadataLabel.Caption := PluginMetadataLabel.Caption + '  |  v' + PluginVersionLabel.Caption;
+  if PluginDeveloperLabel.Caption <> 'N/A' then PluginMetadataLabel.Caption := PluginMetadataLabel.Caption + '  |  ' + PluginDeveloperLabel.Caption;
+  PluginMetadataLabel.Hint := PluginMetadataLabel.Caption;
+  finally FPluginLoading := False; end;
+  PluginStatusTick(nil);
+  if PluginV2Panel.Visible then PluginFunctionChanged(nil)
+  else VariableEdit.Text := '$dll(' + ExtractFileNameOnly(PluginName) + ',' + FPluginDefaultFunction + ',,)';
+end;
+
+procedure TSetupForm.LoadPluginDescriptions(const Name: String);
+var I, CatalogIndex: Integer; CaptionText: String; Entry: TPluginCatalogEntry;
+begin
+  if not LCDSmartieDisplayForm.Data.GetPluginFunctionDescriptions(Name, FPluginDescriptions) then Exit;
+  // A descriptor inherited from another assembly may be invisible to passive inspection.
+  // Once a valid V2 descriptor is received, update the cached indicator.
+  CatalogIndex := FPluginKinds.IndexOf(Name);
+  if CatalogIndex >= 0 then
+  begin
+    Entry := TPluginCatalogEntry(FPluginKinds.Objects[CatalogIndex]);
+    Entry.Info.Protocol := ppV2;
+  end;
+  PluginFunctionCombo.Items.BeginUpdate;
+  try
+    PluginFunctionCombo.Clear;
+    for I := 0 to High(FPluginDescriptions) do
+    begin
+      CaptionText := IntToStr(FPluginDescriptions[I].Id) + ' - ' + FPluginDescriptions[I].Name;
+      if FPluginDescriptions[I].Alias <> '' then
+        CaptionText := CaptionText + ' (' + FPluginDescriptions[I].Alias + ')';
+      PluginFunctionCombo.Items.Add(CaptionText);
+    end;
+    PluginFunctionCombo.ItemIndex := 0;
+  finally PluginFunctionCombo.Items.EndUpdate; end;
+  PluginV2Panel.Visible := True;
+  LayoutPluginManager(nil);
+end;
+
+procedure TSetupForm.PluginFunctionChanged(Sender: TObject);
+var I, J, Index: Integer; Info: TPluginFunctionDescription;
+    Param: TPluginParameterDescription; HintText, DisplayName: String;
+begin
+  if FPluginLoading or not PluginV2Panel.Visible then Exit;
+  Index := PluginFunctionCombo.ItemIndex;
+  if (Index < 0) or (Index > High(FPluginDescriptions)) then Exit;
+  Info := FPluginDescriptions[Index];
+  FPluginLoading := True;
+  try
+    PluginFunctionDescription.Caption := Info.Description;
+    PluginFunctionDescription.Hint := Info.Description;
+    PluginAliasCheck.Visible := Info.Alias <> '';
+    if Info.Alias <> '' then
+      PluginAliasCheck.Hint := 'Insert function name "' + Info.Alias +
+        '". Clear this to insert a numbered command compatible with older versions.';
+    for I := 0 to 1 do
+    begin
+      PluginParameterLabels[I].Visible := I < Length(Info.Parameters);
+      PluginParameterEdits[I].Visible := False;
+      PluginParameterChoices[I].Visible := False;
+      PluginParameterEdits[I].Text := '';
+      PluginParameterChoices[I].Clear;
+      if I >= Length(Info.Parameters) then Continue;
+      Param := Info.Parameters[I];
+      DisplayName := Param.Name;
+      if Param.UnitName <> '' then DisplayName := DisplayName + ' (' + Param.UnitName + ')';
+      if Param.Required then DisplayName := DisplayName + ' *';
+      HintText := Param.Name + ' - ' + Param.Kind;
+      if Param.Required then HintText := HintText + ' (required)';
+      if Param.Description <> '' then HintText := HintText + LineEnding + Param.Description;
+      HintText := HintText + LineEnding + 'You can also enter a Smartie expression.';
+      PluginParameterLabels[I].Caption := DisplayName;
+      PluginParameterLabels[I].Hint := HintText;
+      if Length(Param.Choices) > 0 then
+      begin
+        for J := 0 to High(Param.Choices) do
+          PluginParameterChoices[I].Items.Add(Param.Choices[J]);
+        PluginParameterChoices[I].Text := Param.DefaultValue;
+        PluginParameterChoices[I].Hint := HintText;
+        PluginParameterChoices[I].AccessibleName := Param.Name;
+        PluginParameterChoices[I].Visible := True;
+      end
+      else
+      begin
+        PluginParameterEdits[I].Text := Param.DefaultValue;
+        PluginParameterEdits[I].TextHint := Param.Kind;
+        PluginParameterEdits[I].Hint := HintText;
+        PluginParameterEdits[I].AccessibleName := Param.Name;
+        PluginParameterEdits[I].Visible := True;
+      end;
+    end;
+  finally FPluginLoading := False; end;
+  LayoutPluginManager(nil);
+  PluginParameterChanged(nil);
+end;
+
+procedure TSetupForm.PluginParameterChanged(Sender: TObject);
+var Index, I: Integer; Values: array[0..1] of String; Warning, FunctionToken: String;
+    Info: TPluginFunctionDescription;
+begin
+  if FPluginLoading or not PluginV2Panel.Visible then Exit;
+  Index := PluginFunctionCombo.ItemIndex;
+  if (Index < 0) or (Index > High(FPluginDescriptions)) then Exit;
+  Info := FPluginDescriptions[Index];
+  PluginDemoListBox.ItemIndex := -1;
+  Values[0] := ''; Values[1] := '';
+  Warning := '';
+  for I := 0 to High(Info.Parameters) do
+  begin
+    if PluginParameterChoices[I].Visible then Values[I] := PluginParameterChoices[I].Text
+    else Values[I] := PluginParameterEdits[I].Text;
+    if not IsPluginArgumentSafe(Values[I]) then
+    begin
+      PluginArgumentNotice.Caption := 'Check commas or unbalanced parentheses.';
+      PluginArgumentNotice.Hint := 'A literal comma can be entered as $Chr(44). Nested Smartie expressions are supported.';
+      PluginArgumentNotice.Font.Color := clMaroon;
+      VariableEdit.Text := NoVariable;
+      Exit;
+    end;
+    if Info.Parameters[I].Required and (Trim(Values[I]) = '') then
+      Warning := 'Fill in required parameters (*).';
+  end;
+  PluginArgumentNotice.Font.Color := clGrayText;
+  if Warning = '' then Warning := 'Use Insert below.';
+  PluginArgumentNotice.Caption := Warning;
+  PluginArgumentNotice.Hint := Warning;
+  FunctionToken := IntToStr(Info.Id);
+  if PluginAliasCheck.Checked and (Info.Alias <> '') then FunctionToken := Info.Alias;
+  VariableEdit.Text := '$dll(' + ExtractFileNameOnly(SelectedPluginName) + ',' +
+    FunctionToken + ',' + Values[0] + ',' + Values[1] + ')';
+end;
+
+procedure TSetupForm.PluginDiagnosticsClick(Sender: TObject);
+var Dialog: TPluginDiagnosticsForm;
+begin
+  Dialog := TPluginDiagnosticsForm.CreateDiagnostics(Self, LCDSmartieDisplayForm.Data);
+  try
+    RestoreWindowBounds(Dialog, Self, UnsetWindowPosition, UnsetWindowPosition, Dialog.Width, Dialog.Height);
+    Dialog.ShowModal;
+  finally Dialog.Free; end;
+end;
+
+procedure TSetupForm.RestartPluginClick(Sender: TObject);
+var Name: String;
+begin
+  Name := SelectedPluginName;
+  if (Name = '') or (PluginFileKind(Name) = pfSupport) then Exit;
+  LCDSmartieDisplayForm.Data.RestartPlugin(Name);
+  FPluginMetadataName := '';
+  PluginListBoxClick(nil);
+end;
+
+procedure TSetupForm.DirectPluginClick(Sender: TObject);
+var Name: String; Direct: Boolean;
+begin
+  Name := SelectedPluginName;
+  if (Name = '') or (PluginFileKind(Name) = pfSupport) then Exit;
+  Direct := not LCDSmartieDisplayForm.Data.PluginDirect(Name);
+  if Direct and (MessageDlg('Direct execution loads a native DLL into LCD Smartie itself. A faulty plugin can freeze or crash Smartie. Use this compatibility mode for a plugin that requires it?', mtConfirmation, [mbYes, mbNo], 0) <> mrYes) then Exit;
+  LCDSmartieDisplayForm.Data.SetPluginDirect(Name, Direct);
+  FPluginMetadataName := '';
+  PluginListBoxClick(nil);
 end;
 
 //// Colorize demo box items
@@ -3843,7 +5592,9 @@ var
 begin
   ListBox := Control as TListBox;
   Canvas := PluginDemoListBox.Canvas;
-  Canvas.Font.Color := clBlack;
+  Canvas.Font.Color := clWindowText;
+  Canvas.Font.Style := [];
+  Canvas.Brush.Color := clWindow;
 
   if (Pos('$dll', lowercase(ListBox.Items[Index])) > 0) then
   begin
@@ -3890,7 +5641,10 @@ begin
 //    Canvas.Brush.Color := $80bcfc;
 
   if odSelected in State then
-    Canvas.Brush.Color := clAqua;
+  begin
+    Canvas.Brush.Color := clHighlight;
+    Canvas.Font.Color := clHighlightText;
+  end;
   Canvas.FillRect(ARect);
   Canvas.TextOut(ARect.Left, ARect.Top, ListBox.Items[Index]);
 
@@ -3919,11 +5673,8 @@ var
   colLabel6: TLabel;
 begin
   f := TForm.Create(nil);
-  f.Width := 180;
-  f.Height := 190;
-  f.Top := mouse.CursorPos.Y+10;
-  f.Left := mouse.CursorPos.X+10;
   f.BorderStyle := bsDialog;
+  RestoreWindowBounds(f, Self, config.DemoColorsFormLeft, config.DemoColorsFormTop, 180, 190);
   colButton1 := TColorButton.Create(f);
   colButton1.Parent := f;
   colButton1.Top := 0;
@@ -3991,6 +5742,7 @@ begin
   colLabel6.Left := 80;
   colLabel6.Caption := '$dll';
   f.ShowModal;
+  CaptureWindowPosition(f, config.DemoColorsFormLeft, config.DemoColorsFormTop);
   config.demoColA:=colButton1.ButtonColor;
   config.demoColB:=colButton2.ButtonColor;
   config.demoColC:=colButton3.ButtonColor;
@@ -4012,8 +5764,7 @@ begin
       'F': config.demoColF := ButtonColor;
     end;
 
-  if not (PluginListBox.FileName  = '') then
-    PluginListBoxClick(nil);
+  PluginDemoListBox.Invalidate;
 end;
 
 procedure TSetupForm.PluginDemoListBoxClick(Sender: TObject);
@@ -4022,7 +5773,7 @@ var
   P: integer;
 begin
   VariableEdit.Text := NoVariable;
-  if PluginDemoListBox.ItemIndex > 0 then
+  if PluginDemoListBox.ItemIndex >= 0 then
   begin
     S := PluginDemoListBox.Items[PluginDemoListBox.ItemIndex];
 
@@ -4035,7 +5786,7 @@ begin
 
     P := Pos('$', S);
     if P > 0 then
-      VariableEdit.Text := copy(S, P, length(S) - P+1);
+      VariableEdit.Text := TrimRight(Copy(S, P, Length(S) - P + 1));
   end;
 end;
 
@@ -4166,13 +5917,13 @@ begin
         FormEditArray[Loop].Cancel.OnClick := FormEditCancel;
         FormEditArray[Loop].Memo1.OnEnter := FormEditMemoEnter;
         FormEditArray[Loop].Memo1.OnClick := FormEditMemoOnClick;
+        FormEditArray[Loop].Memo1.Font.Assign(LineEditArray[loop].Font);
         FormEditArray[Loop].Memo1.Text := LineEditArray[loop].Text;
         FormEditArray[Loop].LineNumber := loop;
         FormEditArray[Loop].Caption := FormEditArray[Loop].Caption + ' ' + inttostr(loop);
-        FormEditArray[Loop].Top := config.EditFormPosTop;
-        FormEditArray[Loop].Left := config.EditFormPosLeft;
-        FormEditArray[Loop].Height := config.EditFormPosHeight;
-        FormEditArray[Loop].Width := config.EditFormPosWidth;
+        FormEditArray[Loop].PopupMode := pmExplicit;
+        FormEditArray[Loop].PopupParent := Self;
+        FormEditArray[Loop].OnClose := RememberLineWindow;
 
         if config.Snapping then
         begin
@@ -4187,8 +5938,15 @@ begin
           FormEditArray[Loop].SnapOptions.SnapToMonitor := false;
         end;
 
-        FormEditArray[Loop].Show;
       end;
+      if not FormEditArray[Loop].Visible then
+      begin
+        RestoreWindowBounds(FormEditArray[Loop], Self, config.EditFormPosLeft,
+          config.EditFormPosTop, config.EditFormPosWidth, config.EditFormPosHeight);
+        FormEditArray[Loop].Show;
+      end
+      else
+        FormEditArray[Loop].BringToFront;
     end;
 end;
 
@@ -4215,10 +5973,8 @@ begin
       begin
         FormEditArray[loop].Memo1.Text := StringReplace(FormEditArray[loop].Memo1.Text, #13#10, ' ', [rfReplaceAll]);
         LineEditArray[FormEditArray[loop].LineNumber].Text := FormEditArray[loop].Memo1.Text;
-        config.EditFormPosTop := FormEditArray[loop].Top;
-        config.EditFormPosLeft := FormEditArray[loop].Left;
-        config.EditFormPosHeight := FormEditArray[loop].Height;
-        config.EditFormPosWidth := FormEditArray[loop].Width;
+        CaptureWindowBounds(FormEditArray[loop], config.EditFormPosLeft, config.EditFormPosTop,
+          config.EditFormPosWidth, config.EditFormPosHeight);
         config.save();
         FormEditArray[loop].Close;
         freeandnil(FormEditArray[loop]);
@@ -4266,46 +6022,127 @@ end;
 ////////////// CUSTOM CHAR SPEED BUTTONS ////////////////////////
 /////////////////////////////////////////////////////////////////
 procedure TSetupForm.CCharSpeedButtonClick(Sender: TObject);
-var
-  loop: integer;
 begin
-  for loop := 0 to 7 do
-  begin
-    if Sender = CCharSpeedButtonArray[loop+1] then
-    begin
-      VariableEdit.Text := '$Chr('+inttostr(loop)+')';
-      InsertButtonClick(nil);
-    end;
-  end;
+  SelectedScreenGlyph := TSpeedButton(Sender).Tag;
+  SelectGlyphDestination(gdScreen, SelectedScreenGlyph);
+  CreateCCharLocSpinEdit.Value := SelectedScreenGlyph;
+  LoadCCharSpeedButtonGlyphs;
 end;
 
 procedure TSetupForm.LoadCCharSpeedButtonGlyphs;
 var
-  loop: integer;
-  CustomArray: TCustomArray;
+  Slot: Integer;
+  Glyphs: TGlyphBank;
+  Sources: TGlyphSources;
 begin
-  for loop := 1 to 8 do
+  config.ResolveScreenGlyphs(ScreenSpinEdit.Value, Glyphs, Sources);
+  for Slot := 1 to 8 do
   begin
-    CustomArray := CustomStringToCustomArray(config.screen[ScreenSpinEdit.Value].CustomCharacters[loop]);
-    CustomCharToButtonGlyph(CCharSpeedButtonArray[loop], CustomArray);
+    with CCharSpeedButtonArray[Slot] do
+    begin
+      Down := SelectedScreenGlyph = Slot;
+      Caption := IntToStr(Slot);
+      Hint := 'Screen slot ' + IntToStr(Slot);
+      DragMode := dmAutomatic;
+      case Sources[Slot] of
+        gsEmpty:
+          begin
+            DragMode := dmManual;
+            Hint := Hint + ' is empty. Drop a draft or saved char here.';
+          end;
+        gsGlobal:
+          begin
+            Caption := Caption + 'G';
+            Hint := Hint + ' inherits the global char. Edit pixels to create a screen override.';
+          end;
+        gsScreen:
+          begin
+            Caption := Caption + 'S';
+            Hint := Hint + ' uses a screen override.';
+          end;
+      end;
+    end;
+    CustomCharToButtonGlyph(CCharSpeedButtonArray[Slot], Glyphs[Slot]);
+  end;
+  ScreenGlyphEditButton.Enabled := SelectedScreenGlyph > 0;
+  ScreenGlyphInsertButton.Enabled := SelectedScreenGlyph > 0;
+end;
+
+procedure TSetupForm.RefreshGlobalGlyphs;
+var
+  Slot: Integer;
+  Definition: String;
+begin
+  for Slot := 1 to 8 do
+  begin
+    Definition := config.GlobalCustomCharacters[Slot];
+    with GlobalGlyphButtons[Slot] do
+    begin
+      Hint := 'Global slot ' + IntToStr(Slot) + '. Click to edit or drop a draft here.';
+      if Definition <> '' then DragMode := dmAutomatic else DragMode := dmManual;
+    end;
+    CustomCharToButtonGlyph(GlobalGlyphButtons[Slot], CustomStringToCustomArray(Definition));
   end;
 end;
 
-/////////////////////////////////////////////////////////////////
-////////////// CUSTOM CHAR DEFINE FORM //////////////////////////
-/////////////////////////////////////////////////////////////////
+procedure TSetupForm.EditGlyphSlot(Screen, Slot: Integer);
+var
+  Glyphs: TGlyphBank;
+  Sources: TGlyphSources;
+begin
+  if Screen > 0 then
+  begin
+    SelectGlyphDestination(gdScreen, Slot);
+    config.ResolveScreenGlyphs(Screen, Glyphs, Sources);
+    PixelEditor.LoadGlyph(Glyphs[Slot], True);
+  end
+  else
+  begin
+    SelectGlyphDestination(gdGlobal, Slot);
+    PixelEditor.LoadGlyph(CustomStringToCustomArray(config.GlobalCustomCharacters[Slot]), True);
+  end;
+  CCharTabSheet.PageControl.ActivePage := CCharTabSheet;
+  PixelEditor.SetFocus;
+end;
+
+procedure TSetupForm.GlobalGlyphClick(Sender: TObject);
+begin
+  EditGlyphSlot(0, TSpeedButton(Sender).Tag);
+end;
+
+procedure TSetupForm.ScreenGlyphEditClick(Sender: TObject);
+begin
+  if SelectedScreenGlyph > 0 then
+    EditGlyphSlot(ScreenSpinEdit.Value, SelectedScreenGlyph);
+end;
+
+procedure TSetupForm.ScreenGlyphInsertClick(Sender: TObject);
+begin
+  if (SelectedScreenGlyph = 0) or not CanInsertScreenGlyph then
+    Exit;
+  VariableEdit.Text := '$Chr(' + IntToStr(SelectedScreenGlyph - 1) + ')';
+  InsertButtonClick(nil);
+end;
+
+procedure TSetupForm.RememberGlyphWindow(Sender: TObject; var CloseAction: TCloseAction);
+begin
+  CaptureWindowPosition(TCustomForm(Sender), config.CCharFormLeft, config.CCharFormTop);
+end;
+
+procedure TSetupForm.RememberLineWindow(Sender: TObject; var CloseAction: TCloseAction);
+begin
+  CaptureWindowBounds(TCustomForm(Sender), config.EditFormPosLeft,
+    config.EditFormPosTop, config.EditFormPosWidth, config.EditFormPosHeight);
+end;
+
 procedure TSetupForm.CCharDefFormApply(Sender: TObject);
 var
   loop: integer;
 begin
   for loop := 1 to 8 do
-  begin
     config.screen[ScreenSpinEdit.Value].CustomCharacters[loop] := CCharDefForm.EditArray[loop].Text;
-    CustomCharToButtonGlyph(CCharSpeedButtonArray[loop],
-    CustomStringToCustomArray(config.screen[ScreenSpinEdit.Value].CustomCharacters[loop]));
-  end;
-  config.CCharFormTop := CCharDefForm.Top;
-  config.CCharFormLeft := CCharDefForm.Left;
+  LoadCCharSpeedButtonGlyphs;
+  CaptureWindowPosition(CCharDefForm, config.CCharFormLeft, config.CCharFormTop);
   config.save;
 end;
 
@@ -4314,12 +6151,14 @@ begin
   CCharDefFormApply(Self);
   CCharDefForm.Close;
   freeandnil(CCharDefForm);
+  setupbutton := LastScreenLine;
 end;
 
 procedure TSetupForm.CCharDefFormCancel(Sender: TObject);
 begin
   CCharDefForm.Close;
   freeandnil(CCharDefForm);
+  setupbutton := LastScreenLine;
 end;
 
 procedure TSetupForm.CCharDefFormEditEnter(Sender: TObject);
@@ -4328,7 +6167,7 @@ var
 begin
   for loop := 1 to 8 do
     if Sender = CCharDefForm.EditArray[loop] then
-      setupbutton := loop + MaxLines + 8;
+      setupbutton := loop + MaxLines * 2;
 end;
 
 /////////////////////////////////////////////////////////////////
@@ -4358,66 +6197,25 @@ begin
 end;
 
 procedure TSetupForm.CustomCharClearButtonClick(Sender: TObject);
-var
-  i: integer;
 begin
-  for i := 0 to 39 do
-      CustomCharCheckBoxes[i].Checked := False;
+  PixelEditor.Glyph := Default(TCustomArray);
 end;
 
 procedure TSetupForm.CustomCharCreateButtonClick(Sender: TObject);
-var
-  loc, i: integer;
 begin
-  loc := CreateCCharLocSpinEdit.Value;
-  for i := 0 to 31 do
-  begin
-    if SavedCustomCharButtons[i].Down then
-    begin
-      VariableEdit.Text := '$CustomChar(' + IntToStr(loc) +
-        ',' + IntToStr(config.SavedCustomChars[i][0]) +
-        ',' + IntToStr(config.SavedCustomChars[i][1]) +
-        ',' + IntToStr(config.SavedCustomChars[i][2]) +
-        ',' + IntToStr(config.SavedCustomChars[i][3]) +
-        ',' + IntToStr(config.SavedCustomChars[i][4]) +
-        ',' + IntToStr(config.SavedCustomChars[i][5]) +
-        ',' + IntToStr(config.SavedCustomChars[i][6]) +
-        ',' + IntToStr(config.SavedCustomChars[i][7]) + ')';
-      InsertButtonClick(nil);
-      break;
-    end;
-  end;
-end;
-
-procedure TSetupForm.CustomCharGridMirrorSpeedButtonClick(Sender: TObject);
-var
-  i, X, Y: integer;
-begin
-  // disable grid updates
-  for i := 0 to 39 do
-    CustomCharCheckBoxes[i].OnClick := nil;
-  i := 0;
-  for Y := 0 to 8-1 do begin
-    for X := 4 downto 0 do begin
-      if ((MirrorCustomArray[Y] and (1 shl X)) > 0) then
-        CustomCharCheckBoxes[i].Checked := true
-      else
-        CustomCharCheckBoxes[i].Checked := false;
-      inc(i);
-    end;
-  end;
-  // re-enable grid updates
-  for i := 0 to 39 do
-    CustomCharCheckBoxes[i].OnClick := CCharEditGridChange;
-  CCharEditGridChange(nil);
+  VariableEdit.Text := CustomGlyphCommand(CreateCCharLocSpinEdit.Value, PixelEditor.Glyph);
+  InsertButtonClick(nil);
 end;
 
 procedure TSetupForm.CustomCharInvertButtonClick(Sender: TObject);
 var
-  i: integer;
+  Glyph: TCustomArray;
+  Row: Integer;
 begin
-  for i := 0 to 39 do
-      CustomCharCheckBoxes[i].Checked := not CustomCharCheckBoxes[i].Checked;
+  Glyph := PixelEditor.Glyph;
+  for Row := Low(Glyph) to High(Glyph) do
+    Glyph[Row] := Glyph[Row] xor $1F;
+  PixelEditor.Glyph := Glyph;
 end;
 
 procedure TSetupForm.CustomCharUseButtonClick(Sender: TObject);
@@ -4426,281 +6224,719 @@ begin
   InsertButtonClick(nil);
 end;
 
-procedure TSetupForm.ExportClipboardClick(Sender: TObject);
+procedure TSetupForm.GlyphMirrorClick(Sender: TObject);
 var
-  Clipboard: TClipboard;
-  ActionStrings: TStringList;
+  Glyph: TCustomArray;
+  Row, Column: Integer;
+  Reversed: Byte;
+begin
+  Glyph := PixelEditor.Glyph;
+  for Row := Low(Glyph) to High(Glyph) do
+  begin
+    Reversed := 0;
+    for Column := 0 to 4 do
+      Reversed := Reversed or (((Glyph[Row] shr Column) and 1) shl (4 - Column));
+    Glyph[Row] := Reversed;
+  end;
+  PixelEditor.Glyph := Glyph;
+end;
+
+procedure TSetupForm.GlyphUndoClick(Sender: TObject);
+begin
+  if PixelEditor.HasPrevious then PixelEditor.UndoRedo;
+end;
+
+function TSetupForm.CanInsertScreenGlyph: Boolean;
+var
+  Line: Integer;
+begin
+  Result := False;
+  if ScreensTabSheet.PageControl.ActivePage <> ScreensTabSheet then
+  begin
+    ShowMessage('Open the Screens tab and select a line first.');
+    Exit;
+  end;
+  Line := setupbutton;
+  if (Line > MaxLines) and (Line <= MaxLines * 2) then
+  begin
+    Result := Assigned(FormEditArray[Line - MaxLines]);
+    if Result then Exit;
+  end;
+  if (Line >= 1) and (Line <= MaxLines) then
+  begin
+    Result := LineEditArray[Line].Enabled and LineEditArray[Line].Visible;
+    if Result then Exit;
+  end;
+  ShowMessage('Select an editable screen line before inserting a char.');
+end;
+
+function TSetupForm.ScreenGlyphUsedInline(Slot: Integer; IncludeReferences: Boolean): Boolean;
+var
+  Line, StartPos, EndPos, Number: Integer;
+  Template: String;
+
+  function ContainsSlot(const Prefix, Delimiter: String; Expected: Integer): Boolean;
+  begin
+    StartPos := PosEx(Prefix, Template, 1);
+    while StartPos > 0 do
+    begin
+      Inc(StartPos, Length(Prefix));
+      EndPos := PosEx(Delimiter, Template, StartPos);
+      if (EndPos > StartPos) and
+        TryStrToInt(Trim(Copy(Template, StartPos, EndPos - StartPos)), Number) and
+        (Number = Expected) then
+        Exit(True);
+      StartPos := PosEx(Prefix, Template, StartPos);
+    end;
+    Result := False;
+  end;
+
+begin
+  for Line := 1 to MaxLines do
+  begin
+    if Assigned(FormEditArray[Line]) then
+      Template := FormEditArray[Line].Memo1.Text
+    else
+      Template := LineEditArray[Line].Text;
+    if ContainsSlot('$CustomChar(', ',', Slot) or
+      (IncludeReferences and ContainsSlot('$Chr(', ')', Slot - 1)) then
+      Exit(True);
+  end;
+  Result := False;
+end;
+
+procedure TSetupForm.WriteScreenGlyph(Screen, Slot: Integer; const Definition: String);
+begin
+  config.screen[Screen].CustomCharacters[Slot] := Definition;
+  if Screen = ScreenSpinEdit.Value then
+  begin
+    if Assigned(CCharDefForm) then
+      CCharDefForm.EditArray[Slot].Text := Definition;
+    SelectedScreenGlyph := Slot;
+    LoadCCharSpeedButtonGlyphs;
+  end;
+end;
+
+procedure TSetupForm.WriteGlobalGlyph(Slot: Integer; const Definition: String);
+begin
+  config.GlobalCustomCharacters[Slot] := Definition;
+  RefreshGlobalGlyphs;
+  LoadCCharSpeedButtonGlyphs;
+end;
+
+function TSetupForm.CurrentGlyphDestination: TGlyphDestination;
+begin
+  if GlyphDestinationCombo.ItemIndex < 0 then
+    Result := gdSaved
+  else
+    Result := TGlyphDestination(GlyphDestinationCombo.ItemIndex);
+end;
+
+function TSetupForm.CurrentGlyphSlot: Integer;
+begin
+  Result := GlyphSlotCombo.ItemIndex + 1;
+  if CurrentGlyphDestination = gdScreen then Dec(Result);
+end;
+
+procedure TSetupForm.SelectGlyphDestination(Destination: TGlyphDestination; Slot: Integer);
+begin
+  GlyphDestinationCombo.ItemIndex := Ord(Destination);
+  GlyphDestinationChange(GlyphDestinationCombo);
+  if Destination = gdScreen then
+    GlyphSlotCombo.ItemIndex := Slot
+  else
+    GlyphSlotCombo.ItemIndex := Slot - 1;
+  UpdateGlyphDestination;
+end;
+
+procedure TSetupForm.GlyphDestinationChange(Sender: TObject);
+var
+  Destination: TGlyphDestination;
+  Slot, Count: Integer;
+begin
+  Destination := CurrentGlyphDestination;
+  GlyphSlotCombo.Items.BeginUpdate;
+  try
+    GlyphSlotCombo.Items.Clear;
+    if Destination = gdScreen then
+      GlyphSlotCombo.Items.Add('First free');
+    if Destination = gdSaved then Count := MaxSavedCustoms else Count := 8;
+    for Slot := 1 to Count do
+      GlyphSlotCombo.Items.Add('Slot ' + IntToStr(Slot));
+    GlyphSlotCombo.ItemIndex := 0;
+  finally
+    GlyphSlotCombo.Items.EndUpdate;
+  end;
+  UpdateGlyphDestination;
+end;
+
+procedure TSetupForm.GlyphSlotChange(Sender: TObject);
+begin
+  UpdateGlyphDestination;
+end;
+
+procedure TSetupForm.UpdateGlyphDestination;
+var
+  Destination: TGlyphDestination;
+  Slot, Index: Integer;
+  Empty: TCustomArray;
+begin
+  if not Assigned(PixelEditor) or not Assigned(GlobalGlyphButtons[8]) then Exit;
+  Destination := CurrentGlyphDestination;
+  Slot := CurrentGlyphSlot;
+  GlyphAssignButton.Enabled := Destination = gdScreen;
+  GlyphSaveButton.Enabled := Slot >= 0;
+  GlyphClearSlotButton.Enabled := False;
+  GlyphTargetLabel.Caption := '';
+  for Index := Low(SavedCustomCharButtons) to High(SavedCustomCharButtons) do
+    SavedCustomCharButtons[Index].Down := (Destination = gdSaved) and (Slot = Index + 1);
+  for Index := Low(GlobalGlyphButtons) to High(GlobalGlyphButtons) do
+    GlobalGlyphButtons[Index].Down := (Destination = gdGlobal) and (Slot = Index);
+  if Slot <= 0 then Exit;
+
+  case Destination of
+    gdSaved:
+      begin
+        Empty := Default(TCustomArray);
+        GlyphClearSlotButton.Enabled :=
+          not CompareMem(@Empty, @config.SavedCustomChars[Slot - 1], SizeOf(Empty));
+      end;
+    gdGlobal: GlyphClearSlotButton.Enabled := config.GlobalCustomCharacters[Slot] <> '';
+    gdScreen:
+      begin
+        GlyphClearSlotButton.Enabled :=
+          config.screen[ScreenSpinEdit.Value].CustomCharacters[Slot] <> '';
+        if SelectedScreenGlyph <> Slot then
+        begin
+          SelectedScreenGlyph := Slot;
+          LoadCCharSpeedButtonGlyphs;
+        end;
+      end;
+  end;
+end;
+
+function TSetupForm.GlyphDestinationName(Destination: TGlyphDestination; Slot: Integer): String;
+begin
+  case Destination of
+    gdSaved: Result := 'Saved slot ';
+    gdGlobal: Result := 'Global slot ';
+    gdScreen: Result := 'Screen ' + IntToStr(ScreenSpinEdit.Value) + ', slot ';
+  end;
+  Result := Result + IntToStr(Slot);
+end;
+
+function TSetupForm.FindFreeScreenGlyphSlot: Integer;
+var
+  Slot: Integer;
+begin
+  for Slot := 1 to 8 do
+    if (config.screen[ScreenSpinEdit.Value].CustomCharacters[Slot] = '') and
+      (config.GlobalCustomCharacters[Slot] = '') and
+      not ScreenGlyphUsedInline(Slot, True) then
+      Exit(Slot);
+  Result := 0;
+end;
+
+function TSetupForm.SaveGlyphTo(Destination: TGlyphDestination; Slot: Integer;
+  const Glyph: TCustomArray): Boolean;
+begin
+  Result := False;
+  if (Slot < 0) or ((Slot = 0) and (Destination <> gdScreen)) then Exit;
+  if (Destination = gdScreen) and (Slot = 0) then
+  begin
+    Slot := FindFreeScreenGlyphSlot;
+    if Slot = 0 then
+    begin
+      GlyphTargetLabel.Caption := 'No free slot. Choose one.';
+      Exit;
+    end;
+  end;
+  case Destination of
+    gdSaved:
+      begin
+        config.SavedCustomChars[Slot - 1] := Glyph;
+        CustomCharToButtonGlyph(SavedCustomCharButtons[Slot - 1], Glyph);
+      end;
+    gdGlobal: WriteGlobalGlyph(Slot, CustomGlyphCommand(Slot, Glyph));
+    gdScreen:
+      begin
+        if ScreenGlyphUsedInline(Slot, False) then
+        begin
+          GlyphTargetLabel.Caption := 'Slot is defined inline.';
+          Exit;
+        end;
+        WriteScreenGlyph(ScreenSpinEdit.Value, Slot, CustomGlyphCommand(Slot, Glyph));
+      end;
+  end;
+  SelectGlyphDestination(Destination, Slot);
+  GlyphTargetLabel.Caption := GlyphDestinationName(Destination, Slot) + ' saved.';
+  Result := True;
+end;
+
+procedure TSetupForm.GlyphClearSlotClick(Sender: TObject);
+var
+  Slot: Integer;
+  Destination: TGlyphDestination;
+begin
+  Slot := CurrentGlyphSlot;
+  if Slot <= 0 then Exit;
+  Destination := CurrentGlyphDestination;
+  case Destination of
+    gdSaved:
+      begin
+        config.SavedCustomChars[Slot - 1] := Default(TCustomArray);
+        CustomCharToButtonGlyph(SavedCustomCharButtons[Slot - 1], config.SavedCustomChars[Slot - 1]);
+      end;
+    gdGlobal: WriteGlobalGlyph(Slot, '');
+    gdScreen: WriteScreenGlyph(ScreenSpinEdit.Value, Slot, '');
+  end;
+  UpdateGlyphDestination;
+  GlyphTargetLabel.Caption := GlyphDestinationName(Destination, Slot) + ' cleared.';
+end;
+
+procedure TSetupForm.GlyphAssignClick(Sender: TObject);
+begin
+  if not CanInsertScreenGlyph then Exit;
+  if SaveGlyphTo(gdScreen, CurrentGlyphSlot, PixelEditor.Glyph) then
+    ScreenGlyphInsertClick(Sender);
+end;
+
+function TSetupForm.GetDraggedGlyph(Source: TObject; out Glyph: TCustomArray;
+  out DisplaySlot: Integer): Boolean;
+var
+  Slot: Integer;
+  Glyphs: TGlyphBank;
+  Sources: TGlyphSources;
+begin
+  Result := False;
+  DisplaySlot := 0;
+  if Source = CustomCharGridMirrorSpeedButton then
+  begin
+    Glyph := PixelEditor.Glyph;
+    Exit(True);
+  end;
+  if not (Source is TSpeedButton) then Exit;
+  Slot := TSpeedButton(Source).Tag;
+  if (Slot >= Low(SavedCustomCharButtons)) and (Slot <= High(SavedCustomCharButtons)) and
+    (Source = SavedCustomCharButtons[Slot]) then
+  begin
+    Glyph := config.SavedCustomChars[Slot];
+    Exit(True);
+  end;
+  if (Slot < 1) or (Slot > 8) then Exit;
+  if Source = GlobalGlyphButtons[Slot] then
+  begin
+    if config.GlobalCustomCharacters[Slot] = '' then Exit;
+    Glyph := CustomStringToCustomArray(config.GlobalCustomCharacters[Slot]);
+  end
+  else if Source = CCharSpeedButtonArray[Slot] then
+  begin
+    config.ResolveScreenGlyphs(ScreenSpinEdit.Value, Glyphs, Sources);
+    if Sources[Slot] = gsEmpty then Exit;
+    Glyph := Glyphs[Slot];
+  end
+  else
+    Exit;
+  DisplaySlot := Slot;
+  Result := True;
+end;
+
+procedure TSetupForm.GlyphDragOver(Sender, Source: TObject; X, Y: Integer;
+  State: TDragState; var Accept: Boolean);
+var
+  Slot: Integer;
+  Glyph: TCustomArray;
+begin
+  Accept := (Sender <> Source) and GetDraggedGlyph(Source, Glyph, Slot);
+  if Sender is TEdit then Accept := Accept and (Slot > 0);
+end;
+
+procedure TSetupForm.GlyphDragDrop(Sender, Source: TObject; X, Y: Integer);
+var
+  Slot, DisplaySlot: Integer;
+  Glyph: TCustomArray;
+begin
+  if (Sender = Source) or not GetDraggedGlyph(Source, Glyph, DisplaySlot) then Exit;
+
+  if Sender is TEdit then
+  begin
+    if DisplaySlot = 0 then Exit;
+    TEdit(Sender).SetFocus;
+    TEdit(Sender).SelText := '$Chr(' + IntToStr(DisplaySlot - 1) + ')';
+  end
+  else if Sender = CustomCharGridMirrorSpeedButton then
+  begin
+    if DisplaySlot = 0 then
+      SavedCustomCharButtonClick(Source)
+    else if Source = GlobalGlyphButtons[DisplaySlot] then
+      EditGlyphSlot(0, DisplaySlot)
+    else
+      EditGlyphSlot(ScreenSpinEdit.Value, DisplaySlot);
+  end
+  else if Sender is TSpeedButton then
+  begin
+    Slot := TSpeedButton(Sender).Tag;
+    if (Slot >= Low(SavedCustomCharButtons)) and (Slot <= High(SavedCustomCharButtons)) and
+      (Sender = SavedCustomCharButtons[Slot]) then
+      SaveGlyphTo(gdSaved, Slot + 1, Glyph)
+    else if (Slot >= 1) and (Slot <= 8) then
+    begin
+      if Sender = GlobalGlyphButtons[Slot] then
+        SaveGlyphTo(gdGlobal, Slot, Glyph)
+      else if Sender = CCharSpeedButtonArray[Slot] then
+        SaveGlyphTo(gdScreen, Slot, Glyph);
+    end;
+  end;
+end;
+
+function NormalizeActionEnabled(const Value: String; out Enabled: String): Boolean;
+var Text: String;
+begin
+  Text := Trim(Value);
+  Result := True;
+  if (Text = '') or SameText(Text, 'True') or (Text = '1') or SameText(Text, 'Yes') or SameText(Text, 'Enabled') then Enabled := 'True'
+  else if SameText(Text, 'False') or (Text = '0') or SameText(Text, 'No') or SameText(Text, 'Disabled') then Enabled := 'False'
+  else Result := False;
+end;
+
+function UnquoteActionValue(const Value: String): String;
+var Text: String;
+begin
+  Text := Trim(Value);
+  if (Length(Text) >= 2) and (Text[1] = '"') and (Text[Length(Text)] = '"') then
+    Result := Copy(Text, 2, Length(Text) - 2)
+  else Result := Value;
+end;
+
+procedure TSetupForm.ExportActionLines(Row: Integer; Lines: TStrings);
+var Code, Enabled: String;
+begin
+  Lines.Clear;
+  if (Row < 1) or (Row >= ActionsStringGrid.RowCount) then Exit;
+  Code := ActionOperatorCode(ActionsStringGrid.Cells[ActionOperatorColumn, Row]);
+  if (Code = '') or (Trim(ActionsStringGrid.Cells[ActionVariableColumn, Row]) = '') or
+    (Trim(ActionsStringGrid.Cells[ActionCommandColumn, Row]) = '') or
+    not NormalizeActionEnabled(ActionsStringGrid.Cells[ActionEnabledColumn, Row], Enabled) then Exit;
+  Lines.Add('Action01Variable=' + ActionsStringGrid.Cells[ActionVariableColumn, Row]);
+  Lines.Add('Action01Condition=' + Code);
+  Lines.Add('Action01ConditionValue=' + ActionsStringGrid.Cells[ActionTargetColumn, Row]);
+  Lines.Add('Action01Action=' + ActionsStringGrid.Cells[ActionCommandColumn, Row]);
+  Lines.Add('Action01Enabled=' + Enabled);
+  Lines.Add('Action01CompareMode=' + ActionMode(ActionsStringGrid.Cells[ActionModeColumn, Row]));
+end;
+
+function TSetupForm.ImportActionLines(const Lines: TStrings): Boolean;
+var
+  Rules: TActionRuleArray;
+  Seen: array[1..MaxActions, 1..6] of Boolean;
+  Key, FieldName, Value, Code, Enabled, Mode: String;
+  I, J, RuleIndex, FieldIndex, Count, Dest: Integer;
+  IniSection, QuotedIni: Boolean;
+begin
+  Result := False;
+  FillChar(Seen, SizeOf(Seen), 0);
+  IniSection := False;
+  for I := 0 to Lines.Count - 1 do
+  begin
+    if SameText(Trim(Lines[I]), '[Actions]') then IniSection := True;
+    Key := Trim(Lines.Names[I]);
+    if Copy(Key, 1, 3) = #239#187#191 then Delete(Key, 1, 3);
+    if not SameText(Copy(Key, 1, 6), 'Action') then Continue;
+    J := 7;
+    while (J <= Length(Key)) and (Key[J] in ['0'..'9']) do Inc(J);
+    if J = 7 then Continue;
+    FieldName := LowerCase(Copy(Key, J, MaxInt));
+    if FieldName = 'variable' then FieldIndex := 1
+    else if FieldName = 'condition' then FieldIndex := 2
+    else if FieldName = 'conditionvalue' then FieldIndex := 3
+    else if FieldName = 'action' then FieldIndex := 4
+    else if FieldName = 'enabled' then FieldIndex := 5
+    else if FieldName = 'comparemode' then FieldIndex := 6
+    else Continue; // Ignore display-only columns and unrelated INI keys.
+    if not TryStrToInt(Copy(Key, 7, J - 7), RuleIndex) or
+      (RuleIndex < 1) or (RuleIndex > MaxActions) then Exit;
+    Rules[RuleIndex, FieldIndex] := Lines.ValueFromIndex[I];
+    Seen[RuleIndex, FieldIndex] := True;
+  end;
+  Count := 0;
+  // Validate the entire import before inserting anything. Numeric rule numbers establish the order.
+  for I := 1 to MaxActions do
+  begin
+    if not Seen[I, 1] then
+    begin
+      // Older configurations can retain Enabled after deleting an action.
+      for J := 2 to 4 do if Seen[I, J] then Exit;
+      Continue;
+    end;
+    if not Seen[I, 2] or not Seen[I, 3] or not Seen[I, 4] then Exit;
+    QuotedIni := IniSection or (not Seen[I, 6] and
+      ((UnquoteActionValue(Rules[I, 1]) <> Rules[I, 1]) or (UnquoteActionValue(Rules[I, 4]) <> Rules[I, 4])));
+    if QuotedIni then
+    begin
+      Rules[I, 1] := UnquoteActionValue(Rules[I, 1]);
+      Rules[I, 3] := UnquoteActionValue(Rules[I, 3]);
+      Rules[I, 4] := UnquoteActionValue(Rules[I, 4]);
+    end;
+    if (Trim(Rules[I, 1]) = '') or (Trim(Rules[I, 4]) = '') then Exit;
+    Value := Trim(UnquoteActionValue(Rules[I, 2]));
+    Code := ActionOperator(Value);
+    if (Code = '') and (ActionOperatorCode(Value) <> '') then Code := Value;
+    if Code = '' then Exit;
+    if not NormalizeActionEnabled(UnquoteActionValue(Rules[I, 5]), Enabled) then Exit;
+    Mode := Trim(UnquoteActionValue(Rules[I, 6]));
+    if (Mode <> '') and not SameText(Mode, 'Auto') and not SameText(Mode, 'Number') and not SameText(Mode, 'Text') then Exit;
+    Rules[I, 2] := Code;
+    Rules[I, 5] := Enabled;
+    Rules[I, 6] := ActionMode(Mode);
+    Inc(Count);
+  end;
+  if (Count = 0) or (Count + ActionsStringGrid.RowCount - 1 > MaxActions) then Exit;
+  Dest := EnsureRange(ActionsStringGrid.Selection.Top + 1, 1, ActionsStringGrid.RowCount);
+  for I := 1 to MaxActions do
+    if Seen[I, 1] then
+    begin
+      ActionsStringGrid.InsertColRow(False, Dest);
+      ActionsStringGrid.Cells[ActionVariableColumn, Dest] := Rules[I, 1];
+      ActionsStringGrid.Cells[ActionOperatorColumn, Dest] := Rules[I, 2];
+      ActionsStringGrid.Cells[ActionTargetColumn, Dest] := Rules[I, 3];
+      ActionsStringGrid.Cells[ActionCommandColumn, Dest] := Rules[I, 4];
+      ActionsStringGrid.Cells[ActionEnabledColumn, Dest] := Rules[I, 5];
+      ActionsStringGrid.Cells[ActionModeColumn, Dest] := Rules[I, 6];
+      Inc(Dest);
+    end;
+  ActionsStringGrid.Row := Dest - 1;
+  ActionMonitor := Default(TActionEvaluations);
+  UpdateActionMoveButtons;
+  Result := True;
+end;
+
+procedure TSetupForm.ExportClipboardClick(Sender: TObject);
+var Clipboard: TClipboard; Lines: TStringList;
 begin
   Clipboard := TClipboard.Create;
-  ActionStrings := TStringList.Create;
-  // add the Action01XXX just to give us something to validate when importing
-  ActionStrings.Add('Action01Variable=' + config.actionsArray[ActionsStringGrid.Row, 1]); // Variable
-  ActionStrings.Add('Action01Condition=' + config.actionsArray[ActionsStringGrid.Row, 2]); // Condition
-  ActionStrings.Add('Action01ConditionValue=' + config.actionsArray[ActionsStringGrid.Row, 3]); // ConditionValue
-  ActionStrings.Add('Action01Action=' + config.actionsArray[ActionsStringGrid.Row, 4]); // ActionStrings
-  ActionStrings.Add('Action01Enabled=' + config.actionsArray[ActionsStringGrid.Row, 5]); // Enabled
-  Clipboard.AsText := ActionStrings.Text;
-  ActionStrings.Free;
-  Clipboard.Free;
+  Lines := TStringList.Create;
+  try
+    ExportActionLines(ActionsStringGrid.Row, Lines);
+    if Lines.Count > 0 then Clipboard.AsText := Lines.Text;
+  finally Lines.Free; Clipboard.Free; end;
 end;
 
 procedure TSetupForm.ExportFileClick(Sender: TObject);
-var
-  ActionStrings: TStringlist;
+var Lines: TStringList;
 begin
-  ExportFileSaveDialog.FileName := ('Action.txt');
-  if ExportFileSaveDialog.Execute then
-  begin
-    ActionStrings := TStringlist.Create;
-    ActionStrings.Add('Action01Variable=' + config.actionsArray[ActionsStringGrid.Row, 1]); // Variable
-    ActionStrings.Add('Action01Condition=' + config.actionsArray[ActionsStringGrid.Row, 2]); // Condition
-    ActionStrings.Add('Action01ConditionValue=' + config.actionsArray[ActionsStringGrid.Row, 3]); // ConditionValue
-    ActionStrings.Add('Action01Action=' + config.actionsArray[ActionsStringGrid.Row, 4]); // ActionStrings
-    ActionStrings.Add('Action01Enabled=' + config.actionsArray[ActionsStringGrid.Row, 5]); // Enabled
-    ActionStrings.SaveToFile(ExportFileSaveDialog.Filename);
-  end;
+  if not ExportFileSaveDialog.Execute then Exit;
+  Lines := TStringList.Create;
+  try
+    ExportActionLines(ActionsStringGrid.Row, Lines);
+    if Lines.Count > 0 then Lines.SaveToFile(ExportFileSaveDialog.FileName);
+  finally Lines.Free; end;
 end;
 
 procedure TSetupForm.ImportClipboardClick(Sender: TObject);
-var
-  Clipboard: TClipboard;
-  ActionStrings: TStringList;
-  i, selection: integer;
-  ActOpr: string;
+var Clipboard: TClipboard; Lines: TStringList;
 begin
   Clipboard := TClipboard.Create;
-  ActionStrings := TStringList.Create;
-  ActionStrings.AddText(Clipboard.AsText);
-
-  if (pos('Action', ActionStrings[0]) > 0) then
-  begin
-    i := pos('=', ActionStrings[0]);
-    if i > 0  then
-    begin
-      Selection := ActionsStringGrid.Selection.Top;
-      ActionsStringGrid.InsertColRow(false, Selection +1);
-      ActionsStringGrid.Cells[1, Selection +1] := 'if';
-      ActionsStringGrid.Cells[2, Selection +1] := copy(ActionStrings[0], i + 1, 255);
-      i := pos('=', ActionStrings[1]);
-      if i > 0 then
-      begin
-        case (StrToInt(copy(ActionStrings[1], i+1,1))) of
-            0: ActOpr := '>';
-            1: ActOpr := '<';
-            2: ActOpr := '=';
-            3: ActOpr := '<=';
-            4: ActOpr := '>=';
-          else
-            ActOpr := '<>';
-          end;
-          ActionsStringGrid.Cells[3, Selection +1] := ActOpr;
-        i := pos('=', ActionStrings[2]);
-        if i > 0 then
-        begin
-          ActionsStringGrid.Cells[4, Selection +1] := copy(ActionStrings[2], i + 1, 255);
-          ActionsStringGrid.Cells[5, Selection +1] := 'then';
-          i := pos('=', ActionStrings[3]);
-          if i > 0 then begin
-            ActionsStringGrid.Cells[6, Selection +1] := copy(ActionStrings[3], i + 1, 255);
-            i := pos('=', ActionStrings[4]);
-            if i > 0 then begin
-              ActionsStringGrid.Cells[7, Selection +1] := copy(ActionStrings[4], i + 1, 255);
-            end;
-          end;
-        end;
-      end;
-    end;
-  end;
+  Lines := TStringList.Create;
+  try
+    Lines.Text := Clipboard.AsText;
+    if not ImportActionLines(Lines) then ShowMessage('Clipboard does not contain a valid action, or the action limit has been reached.');
+  finally Lines.Free; Clipboard.Free; end;
 end;
 
 procedure TSetupForm.ImportFileClick(Sender: TObject);
-var
-  ActionStrings: TStringlist;
-  i, Selection: integer;
-  ActOpr: string;
+var Lines: TStringList;
 begin
-  if ImportFileOpenDialog.Execute then
-  begin
-    ActionStrings := TStringList.Create;
-    ActionStrings.LoadFromFile(ImportFileOpenDialog.FileName);
-
-    if (pos('Action', ActionStrings[0]) > 0) then
-    begin
-      i := pos('=', ActionStrings[0]);
-      if i > 0  then
-      begin
-        Selection := ActionsStringGrid.Selection.Top;
-        ActionsStringGrid.InsertColRow(false, Selection +1);
-        ActionsStringGrid.Cells[1, Selection +1] := 'if';
-        ActionsStringGrid.Cells[2, Selection +1] := copy(ActionStrings[0], i + 1, 255);
-        i := pos('=', ActionStrings[1]);
-        if i > 0 then
-        begin
-          case (StrToInt(copy(ActionStrings[1], i+1,1))) of
-            0: ActOpr := '>';
-            1: ActOpr := '<';
-            2: ActOpr := '=';
-            3: ActOpr := '<=';
-            4: ActOpr := '>=';
-          else
-            ActOpr := '<>';
-          end;
-          ActionsStringGrid.Cells[3, Selection +1] := ActOpr;
-          i := pos('=', ActionStrings[2]);
-          if i > 0 then
-          begin
-            ActionsStringGrid.Cells[4, Selection +1] := copy(ActionStrings[2], i + 1, 255);
-            ActionsStringGrid.Cells[5, Selection +1] := 'then';
-            i := pos('=', ActionStrings[3]);
-            if i > 0 then begin
-              ActionsStringGrid.Cells[6, Selection +1] := copy(ActionStrings[3], i + 1, 255);
-              i := pos('=', ActionStrings[4]);
-              if i > 0 then begin
-                ActionsStringGrid.Cells[7, Selection +1] := copy(ActionStrings[4], i + 1, 255);
-              end;
-            end;
-          end;
-        end;
-      end;
-    end;
-  end;
+  if not ImportFileOpenDialog.Execute then Exit;
+  Lines := TStringList.Create;
+  try
+    Lines.LoadFromFile(ImportFileOpenDialog.FileName);
+    if not ImportActionLines(Lines) then ShowMessage('The file does not contain a valid action, or the action limit has been reached.');
+  finally Lines.Free; end;
 end;
 
 procedure TSetupForm.SavedCustomCharButtonClick(Sender: TObject);
 var
-  i, j, x, y: integer;
-  button: TSpeedButton;
-  CustomArray: TCustomArray;
+  Index: Integer;
 begin
-  // disable grid updates
-  for i := 0 to 39 do
-    CustomCharCheckBoxes[i].OnClick := nil;
+  Index := TSpeedButton(Sender).Tag;
+  SelectGlyphDestination(gdSaved, Index + 1);
+  PixelEditor.LoadGlyph(config.SavedCustomChars[Index], True);
+end;
 
-  button := Sender as TSpeedButton;
-
-  for i := 0 to 31 do
-  begin
-    if button = SavedCustomCharButtons[i] then
-    begin
-      j := 0;
-      CustomArray := config.SavedCustomChars[i];
-      for Y := 0 to 8-1 do begin
-        for X := 4 downto 0 do begin
-          if ((CustomArray[Y] and (1 shl X)) > 0) then
-            CustomCharCheckBoxes[j].Checked := true
-          else
-            CustomCharCheckBoxes[j].Checked := false;
-          inc(j);
-        end;
-      end;
-      break;
-    end;
-  end;
-  // re-enable grid updates
-  for i := 0 to 39 do
-    CustomCharCheckBoxes[i].OnClick := CCharEditGridChange;
+procedure TSetupForm.GlyphSaveClick(Sender: TObject);
+begin
+  SaveGlyphTo(CurrentGlyphDestination, CurrentGlyphSlot, PixelEditor.Glyph);
 end;
 
 procedure TSetupForm.CCharEditGridChange(Sender: TObject);
-type
-  TLineArray = array [1..8] of integer;
-var
-  i, j: integer;
-  box: integer;
-  CCharLine: TLineArray;
-  bitmap: TBitmap;
-  x, y: integer;
 begin
-  box := 0;
-  i := 1;
-  while box < 40 do
-  begin
-    CCharLine[i] := 0;
-    if CustomCharCheckBoxes[box].Checked then
-    begin
-      CCharLine[i] := CCharLine[i] + 16;
-    end;
-    Inc(box);
-    if CustomCharCheckBoxes[box].Checked then
-    begin
-      CCharLine[i] := CCharLine[i] + 8;
-    end;
-    Inc(box);
-    if CustomCharCheckBoxes[box].Checked then
-    begin
-      CCharLine[i] := CCharLine[i] + 4;
-    end;
-    Inc(box);
-    if CustomCharCheckBoxes[box].Checked then
-    begin
-      CCharLine[i] := CCharLine[i] + 2;
-    end;
-    Inc(box);
-    if CustomCharCheckBoxes[box].Checked then
-    begin
-      CCharLine[i] := CCharLine[i] + 1;
-    end;
-    Inc(box);
-    Inc(i);
-  end;
-
-  // copy to the mirror
-  for i := 0 to 7 do
-    MirrorCustomArray[i] := CCharLine[i+1];
-  bitmap := TBitmap.Create;
-  bitmap.Width := 5;
-  bitmap.Height := 8;
-  with bitmap.Canvas do
-    for X := 0 to 5-1 do begin
-      for Y := 0 to 8-1 do begin
-        if ((CCharLine[Y+1] and (1 shl X)) > 0) then
-          Pixels[5-1-X,Y] := clBlack
-        else
-          Pixels[5-1-X,Y] := CustomCharGridMirrorSpeedButton.Color;
-      end;
-    end ;
-  CustomCharGridMirrorSpeedButton.Glyph.Width := 10;
-  CustomCharGridMirrorSpeedButton.Glyph.Height := 16;
-  CustomCharGridMirrorSpeedButton.Glyph.Canvas.StretchDraw(Rect(0, 0, 10, 16), bitmap);
-  bitmap.free;
-
-  // save to the char selected
-  for i := 0 to 31 do
-  begin
-    if SavedCustomCharButtons[i].Down then
-    begin
-      for j := 0 to 7 do
-      config.SavedCustomChars[i][j] := CCharLine[j+1];
-      CustomCharToButtonGlyph(SavedCustomCharButtons[i], config.SavedCustomChars[i]);
-      break;
-    end;
-  end;
+  GlyphTargetLabel.Caption := '';
+  GlyphUndoButton.Enabled := PixelEditor.HasPrevious;
+  CustomCharToButtonGlyph(CustomCharGridMirrorSpeedButton, PixelEditor.Glyph);
 end;
 
-// some code taken from UDataNetwork.pas to list interface numbers
-// very handy as my machine has over 60 interfaces
+procedure TGlyphPixelEditor.GlyphChanged;
+begin
+  Invalidate;
+  if Assigned(FOnGlyphChange) then FOnGlyphChange(Self);
+end;
+
+procedure TGlyphPixelEditor.SetGlyph(const Value: TCustomArray);
+begin
+  FPreviousGlyph := FGlyph;
+  FHasPrevious := True;
+  FGlyph := Value;
+  GlyphChanged;
+end;
+
+procedure TGlyphPixelEditor.LoadGlyph(const Value: TCustomArray; KeepUndo: Boolean);
+begin
+  if KeepUndo then FPreviousGlyph := FGlyph;
+  FGlyph := Value;
+  FHasPrevious := KeepUndo;
+  GlyphChanged;
+end;
+
+procedure TGlyphPixelEditor.UndoRedo;
+var
+  CurrentGlyph: TCustomArray;
+begin
+  CurrentGlyph := FGlyph;
+  FGlyph := FPreviousGlyph;
+  FPreviousGlyph := CurrentGlyph;
+  GlyphChanged;
+end;
+
+procedure TGlyphPixelEditor.WMGetDlgCode(var Message: TLMNoParams);
+begin
+  Message.Result := DLGC_WANTARROWS;
+end;
+
+procedure TGlyphPixelEditor.DoEnter;
+begin
+  inherited DoEnter;
+  Invalidate;
+end;
+
+procedure TGlyphPixelEditor.DoExit;
+begin
+  inherited DoExit;
+  Invalidate;
+end;
+
+procedure TGlyphPixelEditor.Paint;
+var
+  Column, Row: Integer;
+  Cell: TRect;
+begin
+  Canvas.Pen.Color := clBtnShadow;
+  for Row := 0 to 7 do
+    for Column := 0 to 4 do
+    begin
+      Cell := Rect(Column * Width div 5, Row * Height div 8,
+        (Column + 1) * Width div 5, (Row + 1) * Height div 8);
+      if (FGlyph[Row] and (1 shl (4 - Column))) <> 0 then
+        Canvas.Brush.Color := clHighlight
+      else
+        Canvas.Brush.Color := clWindow;
+      Canvas.Rectangle(Cell);
+      if Focused and (Column = FColumn) and (Row = FRow) then
+      begin
+        InflateRect(Cell, -3, -3);
+        Canvas.DrawFocusRect(Cell);
+      end;
+    end;
+end;
+
+procedure TGlyphPixelEditor.PaintPixel(Column, Row: Integer);
+var
+  Mask: Byte;
+begin
+  Mask := 1 shl (4 - Column);
+  if FPaintPixel then
+    FGlyph[Row] := FGlyph[Row] or Mask
+  else
+    FGlyph[Row] := FGlyph[Row] and not Mask;
+end;
+
+procedure TGlyphPixelEditor.MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+begin
+  inherited MouseDown(Button, Shift, X, Y);
+  if (Button <> mbLeft) or not PtInRect(ClientRect, Point(X, Y)) then Exit;
+  SetFocus;
+  FColumn := X * 5 div Width;
+  FRow := Y * 8 div Height;
+  FPreviousGlyph := FGlyph;
+  FHasPrevious := True;
+  FPaintPixel := (FGlyph[FRow] and (1 shl (4 - FColumn))) = 0;
+  FDrawing := True;
+  MouseCapture := True;
+  PaintPixel(FColumn, FRow);
+  GlyphChanged;
+end;
+
+procedure TGlyphPixelEditor.MouseMove(Shift: TShiftState; X, Y: Integer);
+var
+  Column, Row, Step, Steps, DeltaX, DeltaY: Integer;
+begin
+  inherited MouseMove(Shift, X, Y);
+  if not FDrawing or not (ssLeft in Shift) or not PtInRect(ClientRect, Point(X, Y)) then Exit;
+  Column := X * 5 div Width;
+  Row := Y * 8 div Height;
+  DeltaX := Column - FColumn;
+  DeltaY := Row - FRow;
+  Steps := Abs(DeltaX);
+  if Abs(DeltaY) > Steps then Steps := Abs(DeltaY);
+  if Steps = 0 then Exit;
+  for Step := 1 to Steps do
+    PaintPixel(FColumn + Round(DeltaX * Step / Steps), FRow + Round(DeltaY * Step / Steps));
+  FColumn := Column;
+  FRow := Row;
+  GlyphChanged;
+end;
+
+procedure TGlyphPixelEditor.MouseUp(Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+begin
+  if Button = mbLeft then
+  begin
+    FDrawing := False;
+    MouseCapture := False;
+  end;
+  inherited MouseUp(Button, Shift, X, Y);
+end;
+
+procedure TGlyphPixelEditor.KeyDown(var Key: Word; Shift: TShiftState);
+var
+  GlyphValue: TCustomArray;
+begin
+  case Key of
+    VK_LEFT: if FColumn > 0 then Dec(FColumn);
+    VK_RIGHT: if FColumn < 4 then Inc(FColumn);
+    VK_UP: if FRow > 0 then Dec(FRow);
+    VK_DOWN: if FRow < 7 then Inc(FRow);
+    VK_SPACE:
+      begin
+        GlyphValue := FGlyph;
+        GlyphValue[FRow] := GlyphValue[FRow] xor (1 shl (4 - FColumn));
+        SetGlyph(GlyphValue);
+      end;
+  else
+    inherited KeyDown(Key, Shift);
+    Exit;
+  end;
+  Key := 0;
+  Invalidate;
+end;
+
 procedure TSetupForm.NetworkStatsAdapterListButtonClick(Sender: TObject);
 var
-  Size: ULONG;
-  IntfTable: PMibIfTable;
-  MaxEntries: cardinal;
-  Names: string;
-  i: integer;
+  Number: Integer;
 begin
-  Size := 0;
-  if GetIfTable(nil, Size, True) <> ERROR_INSUFFICIENT_BUFFER then  Exit;
-  if (Size < sizeof(TMibIftable)) then Exit;
-  IntfTable := AllocMem(Size);
-  if (IntfTable <> nil) and (GetIfTable(IntfTable, Size, True) = NO_ERROR) then
+  Number := NetworkAdapterNumberSpin.Value;
+  if ManageNetworkAdapters(Self, config, Number) then
   begin
-    MaxEntries := min(IntfTable^.dwNumEntries, MAXNETSTATS);
-    for i := 0 to MaxEntries - 1 do
-    begin
-    {$R-}
-      Names := Names + IntToStr(i) + ' ' + PChar(@IntfTable.Table[i].bDescr[0]) + #13#10;
-{$R+}
-    end;
-    ShowMessage(Names);
+    NetworkAdapterNumberSpin.Value := Number;
+    NetworkStatsListBoxClick(nil);
   end;
 end;
 

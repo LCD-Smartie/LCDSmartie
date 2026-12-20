@@ -28,9 +28,16 @@ interface
 type
 
   TLCD = class(TObject)
+  private
+    FFrameError: String;
+  protected
+    procedure RecordFrameError(const MessageText: String);
   public
+    procedure BeginFrame;
+    property FrameError: String read FFrameError;
     procedure setPosition(x, y: Integer); virtual;
     procedure write(str: String); virtual;
+    procedure Flush; virtual;
     procedure customChar(chr: Integer; data: Array of Byte); virtual;
     procedure setbacklight(on: Boolean); virtual;
     function readKey(var key: Char) : Boolean; virtual;
@@ -45,6 +52,16 @@ type
   end;
 
 implementation
+
+procedure TLCD.BeginFrame;
+begin
+  FFrameError := '';
+end;
+
+procedure TLCD.RecordFrameError(const MessageText: String);
+begin
+  if FFrameError = '' then FFrameError := MessageText;
+end;
 
 constructor TLCD.Create;
 begin
@@ -104,6 +121,11 @@ end;
 function TLCD.readKey(var key: Char) : Boolean;
 begin
   Result := False;
+end;
+
+procedure TLCD.Flush;
+begin
+  // Drivers may override this to drain pending output.
 end;
 
 procedure TLCD.write(str: String);

@@ -1,35 +1,35 @@
 # LCD Smartie
- ![Our new logo](/Documents/logo1.png)
 
-### About This Repo
-**This is now the official repository for LCDSmartie main program.** <br />
-All input on LCDSmartie is welcome.
+![LCD Smartie logo](Docs/logo1.png)
 
-After working with limbo for the last few months we've made many improvements to LCDSmartie, given it a slight re-design and is now ready for release. There are too many new features to even know where to start listing them.
-Some changes of note:
-* Resizable setup form
-* New plugin management tab
-* Re-designed actions tab
-* Custom character management <p>
-A more detailed list of changes can be found on [version changes](Documents/VersionChanges.md) document. 
+LCD Smartie is an open-source Windows application for character LCDs, PC monitoring, configurable displays and hardware integrations. It is developed in Object Pascal using Lazarus and Free Pascal.
 
+This is the public development branch **limbo-dev**, based on the official LCD Smartie repository and the work of its previous maintainers and contributors. Development builds are intended for community testing and feedback. Official stable releases are published separately on [GitHub Releases](https://github.com/LCD-Smartie/LCDSmartie/releases).
 
-### Program screenshots
-Main interface\
- ![Main Interface](/Documents/main_interface_5.6.png) <br />
+## Development highlights
 
-Config interface\
- ![Main Interface](/Documents/config_interface_5.6.png) <br />
+- Safer INI loading, backup recovery and multi-instance configuration.
+- Resizable Setup, a custom character pixel editor and per-screen and global character slots.
+- Dynamic screen editing and LCD preview, support for up to 32 rows, and scalable skins.
+- Permanent network adapter and IP address mappings, performance counter management, and improved display driver settings.
+- Action execution diagnostics, filtering and live condition evaluation.
+- Isolated native and managed plugin hosts, support for .NET Framework and .NET 10, and optional V2 plugin function and parameter descriptions and named calls.
 
-### Issues
-Please use the Github issues tab to report issues with the program and
-please join the community at https://lcdsmartie.org/forums for help and support in using the program or to make suggestions for future development
+## Documentation
 
+Start with the [documentation index](Docs/README.md).
 
-### Get LCDSmartie
-download here - [latest](https://github.com/LCD-Smartie/LCDSmartie/releases)
+- [Building LCD Smartie](Docs/BUILDING.txt)
+- [Plugin API V1 and optional features](Docs/PLUGIN-API.md)
+- [Plugin API V2 reference](Docs/PLUGIN-V2.md)
+- [Independent plugin example projects](DLL%20example/README.md)
+- [2x skin artwork](Docs/2x%20Skin%20Artwork.md)
+- [Previous release history](Docs/VersionChanges.md)
 
-### Building
-This project has been ported to Lazarus (https://www.lazarus-ide.org)
-see the file [BUILDING.txt](BUILDING.txt)
+## Development and contributions
 
+Contributions, testing and bug reports are welcome through [GitHub Issues](https://github.com/LCD-Smartie/LCDSmartie/issues) and the [LCD Smartie community forums](https://lcdsmartie.org/forums).
+
+Build artifacts, private configuration, cache files and local testing output belong in the local development or release folders. The development branch contains the source and build instructions required to reproduce the project.
+
+LCD Smartie is distributed under the [GNU General Public License](LICENSE); bundled components retain their applicable notices.

@@ -448,3 +448,27 @@ backup
 x64/release-dir/openssl/.rnd
 *.sys
 release-dir/displays/desktop.dll
+
+# Generated modern plugin workers and reference example build outputs
+ModernPluginHost/bin/
+ModernPluginHost/obj/
+DLL example/**/bin/
+DLL example/**/obj/
+DLL example/**/build/
+DLL example/**/target/
+DLL example/Delphi demo plugin/lib/
+x64/Limbo Dev Edition */
+
+# Local Smartie host builds and deployment packages
+/release-dir/PluginBridge/
+/x64/release-dir/PluginBridge/
+/release-dir/PluginHost*.exe.config
+/x64/release-dir/PluginHost*.exe.config
+/x64/LCDSmartie-Limbo-*.zip
+/release-dir/backup/
+/x64/release-dir/backup/
+/release-dir/cache/
+/x64/release-dir/cache/
+/release-dir/plugins/Hidden.ini
+/x64/release-dir/plugins/Hidden.ini
+/DLL example/Legacy/

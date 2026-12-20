@@ -1,0 +1,12 @@
+[[INFO]]
+Developer: LCD Smartie examples
+Version: 1.0
+[[END]]
+[[DEMO]]
+C++ reference plugin
+Echo: $dll(DemoC++Plugin,1,Hello,LCD)
+Add: $dll(DemoC++Plugin,2,12.5,7.5)
+Heart: $dll(DemoC++Plugin,3,,)
+Counter: $dll(DemoC++Plugin,4,,)
+Runtime: $dll(DemoC++Plugin,20,,)
+[[END]]

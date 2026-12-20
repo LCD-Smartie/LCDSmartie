@@ -1,0 +1,12 @@
+[[INFO]]
+Developer: LCD Smartie examples
+Version: 1.0
+[[END]]
+[[DEMO]]
+C# reference plugin
+Echo: $dll(csharpplugin,1,Hello,LCD)
+Add: $dll(csharpplugin,2,12.5,7.5)
+Heart: $dll(csharpplugin,3,,)
+Counter: $dll(csharpplugin,4,,)
+Runtime: $dll(csharpplugin,20,,)
+[[END]]

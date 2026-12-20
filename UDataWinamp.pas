@@ -145,8 +145,8 @@ begin
 
       line := prefix + tempstr + postfix;
     except
-      on E: Exception do line := prefix + '[WinampPosition: '
-        + CleanString(E.Message) + ']' + postfix;
+      on E: Exception do line := prefix + PrintException('[WinampPosition: '
+        + CleanString(E.Message) + ']') + postfix;
     end;
   end;
 

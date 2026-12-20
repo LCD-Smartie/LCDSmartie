@@ -4,193 +4,151 @@ unit UDataPerf;
 
 interface
 
-uses
-  DataThread, UConfig, SysUtils;
-
-const
-  PDH_FMT_LONG   = $100;
-  PDH_FMT_DOUBLE = $200;
-  PDH_FMT_LARGE  =  $400;
-
-  PDH_FMT_NOSCALE  = $1000;
-  PDH_FMT_1000     = $2000;
-  PDH_FMT_NODATA   = $4000;
-  PDH_FMT_NOCAP100 = $8000;
-
-type
-  // Should be variant but the case command used can only handle up to a 32 bit space in 32bit code
-  // thats fine we can typecast to long or double
-  PTPDH_FMT_COUNTERVALUE = ^TPDH_FMT_COUNTERVALUE;
-  TPDH_FMT_COUNTERVALUE = record
-    CStatus: DWORD ;
-    largeValue: Int64;
-    //case integer of
-    //  1: ( longValue: Int32; );
-    //  2: ( doubleValue: double; );
-    //  3: ( largeValue: Int64; );
-   //   4: ( AnsiStringValue: PAnsiChar; );
-    //  5: ( WideStringValue: PWideChar; );
-  end;
-
-type
-  TCounterData = record
-    Handle: THANDLE;
-    format: integer;
-    Scale: DWORD;
-    Data: int64;
-  end;
+uses DataThread, UConfig, UPerfCounters, SysUtils, JwaPdh;
 
 type
   TPerfDataThread = class(TDataThread)
   private
-    pdhQueryHandle: THANDLE;
-    pdhDataArray: Array [1..length(config.PerfSettings)] of TCounterData;
-    pdhLastSettingsArray: Array [1..length(config.PerfSettings)] of TPerfSettings;
+    FQuery: PDH_HQUERY;
+    FHandles: array[1..MaxPerfCounters] of PDH_HCOUNTER;
+    FSettings: TPerfSettingsArray;
+    FReadings: TPerfReadings;
+    FPublishedSettings: TPerfSettingsArray;
+    FLastSample, FLastRetry: QWord;
+    FInitialized, FHasSettings: Boolean;
+    procedure SetupQuery(const Settings: TPerfSettingsArray);
   protected
-    function AllowRefresh : boolean; override;
+    function AllowRefresh: Boolean; override;
     procedure DoUpdate; override;
-    procedure SetupQuery;
-    procedure CloseQuery;
   public
     constructor Create;
     destructor Destroy; override;
-    procedure ResolveVariables(var Line : string); override;
-
+    procedure ResolveVariables(var Line: String); override;
   end;
 
 implementation
 
-uses
-  UUtils, StrUtils, windows;
-
-function PdhOpenQueryW( szDataSource : PAnsiChar; dwUserData : PDWORD; phQuery: pointer ) : HRESULT; stdcall; external 'pdh' name 'PdhOpenQueryW';
-function PdhCloseQuery( hQuery: THANDLE ) : HRESULT; stdcall; external 'pdh' name 'PdhCloseQuery';
-function PdhAddCounterW( hQuery : THANDLE; szFullCounterPath : PWideChar; dwUserData: PDWORD; phCounter : pointer ) : HRESULT; stdcall; external 'pdh' name 'PdhAddCounterW';
-function PdhCollectQueryData( hQuery : THANDLE ) : HRESULT; stdcall; external 'pdh' name 'PdhCollectQueryData';
-function PdhGetFormattedCounterValue( hCounter : THANDLE; dwFormat : DWORD; lpdwType: pointer; pValue: pointer ) : HRESULT; stdcall; external 'pdh' name 'PdhGetFormattedCounterValue';
+uses UUtils, Windows, StrUtils;
 
 constructor TPerfDataThread.Create;
 begin
-  SetupQuery;
-  inherited Create(500);
+  inherited Create(1200);
 end;
 
 destructor TPerfDataThread.Destroy;
 begin
-  CloseQuery;
+  PerfCloseQuery(FQuery);
   inherited;
 end;
 
-function TPerfDataThread.AllowRefresh : boolean;
+function TPerfDataThread.AllowRefresh: Boolean;
 begin
-  Result := true;
+  Result := True;
 end;
 
-procedure TPerfDataThread.SetupQuery;
-var
-  pdhRet: HRESULT;
-  pdhCounterPath: string;
-  i: integer;
-  wideChars   : array[0..255] of WideChar;
+procedure TPerfDataThread.SetupQuery(const Settings: TPerfSettingsArray);
+var I: Integer; Status: DWORD; Readings: TPerfReadings;
 begin
-  if pdhQueryHandle > 0 then CloseQuery;
-
-  pdhRet := PdhOpenQueryW(nil, nil, @pdhQueryHandle);
-  if pdhRet <> 0 then
+  PerfCloseQuery(FQuery);
+  Readings := Default(TPerfReadings);
+  FillChar(FHandles, SizeOf(FHandles), 0);
+  FSettings := Settings;
+  FInitialized := True;
+  FLastSample := 0;
+  FLastRetry := GetTickCount64;
+  FHasSettings := False;
+  for I := 1 to MaxPerfCounters do
+    if PerfSettingAssigned(Settings[I]) then FHasSettings := True;
+  Status := 0;
+  if FHasSettings then Status := PerfOpenQuery(FQuery);
+  for I := 1 to MaxPerfCounters do
   begin
-    for i := 1 to length(config.PerfSettings) do
-      pdhDataArray[i].Data := 0;
-    exit;
-  end;
-
-  for i := 1 to length(config.PerfSettings) do
-  begin
-    pdhLastSettingsArray[i] := config.PerfSettings[i];
-    if (config.PerfSettings[i].PerfObject = '') or
-       (config.PerfSettings[i].Counter = '') then
-         continue;
-    pdhDataArray[i].Data := 0;
-    pdhCounterPath := '\' + config.PerfSettings[i].PerfObject;
-    if (config.PerfSettings[i].Instance <> '') then
-      pdhCounterPath := pdhCounterPath + '(' + config.PerfSettings[i].Instance + ')';
-
-    pdhCounterPath := pdhCounterPath + '\' + config.PerfSettings[i].Counter;
-    StringToWideChar(rawbytestring(pdhCounterPath), wideChars, 255);
-    pdhRet := PdhAddCounterW(pdhQueryHandle, pwidechar(wideChars), nil, @pdhDataArray[i].Handle);
-
-    case config.PerfSettings[i].Format of
-      0: pdhDataArray[i].format := PDH_FMT_LONG;
-      1: pdhDataArray[i].format := PDH_FMT_DOUBLE;
-      2: pdhDataArray[i].format := PDH_FMT_LARGE;
+    if not PerfSettingAssigned(Settings[I]) then
+    begin
+      Readings[I].Status := 'Slot is empty';
+      Continue;
     end;
-
-    case config.PerfSettings[i].Scaling of
-      0: pdhDataArray[i].Scale := 0;
-      1: pdhDataArray[i].Scale := PDH_FMT_NOSCALE;
-      2: pdhDataArray[i].Scale := PDH_FMT_1000;
-      3: pdhDataArray[i].Scale := PDH_FMT_NODATA;
-      4: pdhDataArray[i].Scale := PDH_FMT_NOCAP100;
+    if Status <> 0 then Readings[I].Status := PerfStatusText(Status)
+    else
+    begin
+      Readings[I].Status := PerfStatusText(PerfAddCounter(FQuery, Settings[I], FHandles[I]));
+      if FHandles[I] <> 0 then Readings[I].Status := 'Collecting samples...';
     end;
   end;
-end;
-
-procedure TPerfDataThread.CloseQuery;
-begin
-   PdhCloseQuery(pdhQueryHandle);
+  fDataLock.Enter;
+  try FReadings := Readings; FPublishedSettings := Settings; finally fDataLock.Leave; end;
 end;
 
 procedure TPerfDataThread.DoUpdate;
-var
-  pdhRet: HRESULT;
-  pdhCounterType: DWORD;
-  pdhFmtCounterValue: TPDH_FMT_COUNTERVALUE;
-  i: integer;
+var Settings: TPerfSettingsArray; Readings: TPerfReadings; I: Integer; Changed: Boolean;
+    Status: DWORD; Tick: QWord;
 begin
-  if pdhQueryHandle > 0 then
-    PdhCollectQueryData(pdhQueryHandle);
-
-  for i := 1 to length(config.PerfSettings) do
+  Config.GetPerfSettings(Settings);
+  Changed := not FInitialized;
+  for I := 1 to MaxPerfCounters do
+    if not SamePerfSetting(Settings[I], FSettings[I]) then Changed := True;
+  if Changed then SetupQuery(Settings);
+  if not FHasSettings then Exit;
+  Tick := GetTickCount64;
+  if (FLastSample <> 0) and (Tick - FLastSample < 1000) then Exit;
+  if (Tick - FLastRetry >= 5000) then
   begin
-    if (pdhLastSettingsArray[i].PerfObject <> config.PerfSettings[i].PerfObject) or
-      (pdhLastSettingsArray[i].Counter <> config.PerfSettings[i].Counter) or
-      (pdhLastSettingsArray[i].Instance <> config.PerfSettings[i].Instance) or
-      (pdhLastSettingsArray[i].Format <> config.PerfSettings[i].Format) or
-      (pdhLastSettingsArray[i].Scaling <> config.PerfSettings[i].Scaling) then
+    FLastRetry := Tick;
+    if FQuery = 0 then SetupQuery(Settings)
+    else for I := 1 to MaxPerfCounters do
+      if PerfSettingAssigned(Settings[I]) and (FHandles[I] = 0) then PerfAddCounter(FQuery, Settings[I], FHandles[I]);
+  end;
+  if FQuery = 0 then Exit;
+  FLastSample := Tick;
+  Status := PerfCollect(FQuery);
+  fDataLock.Enter;
+  try Readings := FReadings; finally fDataLock.Leave; end;
+  for I := 1 to MaxPerfCounters do
+    if FHandles[I] <> 0 then
     begin
-      SetupQuery; // tear it all down and start again
-      exit;
-    end;
-
-    pdhRet := PdhGetFormattedCounterValue(pdhDataArray[i].Handle,  pdhDataArray[i].format or pdhDataArray[i].Scale , @pdhCounterType, @pdhFmtCounterValue);
-    if pdhRet = 0 then
-    begin
-      case config.PerfSettings[i].Format of
-        0: pdhDataArray[i].Data := round((int32(pdhFmtCounterValue.largeValue) + pdhDataArray[i].Data) / 2);
-        1: pdhDataArray[i].Data := int64((double(pdhFmtCounterValue.largeValue) + double(pdhDataArray[i].Data)) / 2);
-        2: pdhDataArray[i].Data := round((pdhFmtCounterValue.largeValue + pdhDataArray[i].Data) / 2);
+      if Status = 0 then Readings[I] := PerfRead(FHandles[I], Settings[I])
+      else
+      begin
+        Readings[I].Valid := False;
+        Readings[I].Value := '';
+        Readings[I].Status := PerfStatusText(Status);
       end;
-    end
+    end;
+  fDataLock.Enter;
+  try FReadings := Readings; FPublishedSettings := Settings; finally fDataLock.Leave; end;
+end;
+
+procedure TPerfDataThread.ResolveVariables(var Line: String);
+var I, Slot, StartPos, EndPos: Integer; Readings: TPerfReadings;
+    Settings, Published: TPerfSettingsArray; Key, Value: String;
+begin
+  StartPos := Pos('$Perf(', Line);
+  if StartPos = 0 then Exit;
+  Config.GetPerfSettings(Settings);
+  fDataLock.Enter;
+  try Readings := FReadings; Published := FPublishedSettings; finally fDataLock.Leave; end;
+  while StartPos > 0 do
+  begin
+    EndPos := PosEx(')', Line, StartPos + 6);
+    if EndPos = 0 then Break;
+    Key := Trim(Copy(Line, StartPos + 6, EndPos - StartPos - 6));
+    Slot := 0;
+    if not TryStrToInt(Key, Slot) then
+      for I := 1 to MaxPerfCounters do
+        if (Key <> '') and SameText(Settings[I].AliasName, Key) then
+        begin Slot := I; Break; end;
+    if (Slot < 1) or (Slot > MaxPerfCounters) then
+      Value := PrintException('[Perf: Unknown counter ' + Key + ']')
+    else if not PerfSettingAssigned(Settings[Slot]) then
+      Value := PrintException('[Perf ' + Key + ': Slot is empty]')
+    else if not SamePerfSetting(Settings[Slot], Published[Slot]) or (Readings[Slot].Status = '') then
+      Value := PrintException('[Perf ' + Key + ': Collecting samples...]')
+    else if Readings[Slot].Valid then Value := Readings[Slot].Value
+    else Value := PrintException('[Perf ' + Key + ': ' + Readings[Slot].Status + ']');
+    Delete(Line, StartPos, EndPos - StartPos + 1);
+    Insert(Value, Line, StartPos);
+    StartPos := PosEx('$Perf(', Line, StartPos + Length(Value));
   end;
 end;
 
-procedure TPerfDataThread.ResolveVariables(var Line : string);
-var
-  i: integer;
-  fmt: TFormatSettings;
-begin
-  fmt := DefaultFormatSettings;
-  fmt.DecimalSeparator := '.';
-
-  if (pos('$Perf',Line) > 0) then
-    for i := 1 to length(config.PerfSettings) do
-    begin
-      case config.PerfSettings[i].Format of
-        0: line := StringReplace(line, '$Perf(' + IntToStr(i) + ')', inttostr(pdhDataArray[i].Data), [rfReplaceAll]);
-        1: line := StringReplace(line, '$Perf(' + IntToStr(i) + ')', floattostr(double(pdhDataArray[i].Data), fmt), [rfReplaceAll]);
-        2: line := StringReplace(line, '$Perf(' + IntToStr(i) + ')', inttostr(pdhDataArray[i].Data), [rfReplaceAll]);
-      end;
-    end;
-end;
-
 end.
-

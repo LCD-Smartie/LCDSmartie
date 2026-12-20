@@ -16,6 +16,7 @@ type
     title: array [0..MaxRSSItems] of string;  // 0 is all titles
     desc: array [0..MaxRSSItems] of string;   // 0 is all descs
     items: cardinal;
+    ErrorText: string;
     whole: string;                            // all titles and descs
     maxfreq: cardinal;                        // hours - 0 means no restriction
   end;
@@ -90,7 +91,9 @@ begin
       end;
 
       try
-        if (found) and (RSS[RSSFeedIndex].items > 0)
+        if found and (RSS[RSSFeedIndex].ErrorText <> '') then
+          line := prefix + PrintException(RSS[RSSFeedIndex].ErrorText) + postfix
+        else if (found) and (RSS[RSSFeedIndex].items > 0)
           and (Cardinal(StrToInt(LCDSmartieDisplayForm.Data.change(args[3]))) <= RSS[RSSFeedIndex].items) then
         begin
 
@@ -105,7 +108,7 @@ begin
               else
                 line := prefix + RSS[RSSFeedIndex].whole + postfix;
             end;
-            else line := prefix + '[Error: Rss: bad arg #2]' + postfix;
+            else line := prefix + PrintException('[Error: Rss: bad arg #2]') + postfix;
           end; // case
 
         end
@@ -114,29 +117,20 @@ begin
           if (found) then
           begin
 
-            // We know about the Rss entry but have no data...
-            if (copy(RSS[RSSFeedIndex].whole, 1, 6) = '[Rss: ') then
-            begin
-              // Assume an error message is in whole
-              line := prefix + RSS[RSSFeedIndex].whole + postfix;
-            end
-            else
-            begin
-              line := prefix + '[Rss: No Data]' + postfix;
-            end;
+            line := prefix + PrintException('[Rss: No Data]') + postfix;
 
           end
           else
           begin
 
             // Nothing known yet - waiting for data thread...
-            line := prefix + '[Rss: Waiting for data]' + postfix;
+            line := prefix + PrintException('[Rss: Waiting for data]') + postfix;
 
           end;
         end;
       except
-        on E: Exception do line := prefix + '[Rss: '
-          + CleanString(E.Message) + ']' + postfix;
+        on E: Exception do line := prefix + PrintException('[Rss: '
+          + CleanString(E.Message) + ']') + postfix;
       end;
     finally
       fDataLock.Leave();
@@ -216,6 +210,7 @@ begin
 
         fDataLock.Enter();
         try
+          RSS[counter].ErrorText := '';
           RSS[counter].items := items;
 
           sAllTitles := '';
@@ -244,12 +239,9 @@ begin
         on E: Exception do
         begin
           fDataLock.Enter();
-          case (config.ExceptionOption) of
-            0: exceptionString := '[Rss: ' + E.Message + ']';
-            1: exceptionString := config.ExceptionText;
-            2: exceptionString := ''
-          end;
+          exceptionString := '[Rss: ' + E.Message + ']';
           try
+            RSS[counter].ErrorText := exceptionString;
             RSS[counter].items := 0;
             RSS[counter].title[0] := exceptionString;
             RSS[counter].desc[0] := exceptionString;
@@ -287,6 +279,11 @@ begin
       while decodeArgs(screenline, '$Rss', maxArgs, args, prefix, postfix,
         numargs) do
       begin
+        if numargs < 2 then
+        begin
+          screenline := prefix + postfix;
+          Continue;
+        end;
         // check if we have already seen this url:
         iFound := -1;
         for RSSLoop := 0 to MyRSSCount-1 do
@@ -313,6 +310,7 @@ begin
             if (RSS[MyRSSCount].url <> LCDSmartieDisplayForm.Data.change(args[1])) then
             begin
               RSS[MyRSSCount].url := LCDSmartieDisplayForm.Data.change(args[1]);
+              RSS[MyRSSCount].ErrorText := '';
               RSS[MyRSSCount].whole := '';
               RSS[MyRSSCount].items := 0;
             end;

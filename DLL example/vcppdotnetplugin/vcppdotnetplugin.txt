@@ -1,0 +1,12 @@
+[[INFO]]
+Developer: LCD Smartie examples
+Version: 1.0
+[[END]]
+[[DEMO]]
+C++/CLI (.NET Framework) reference plugin
+Echo: $dll(vcppdotnetplugin,1,Hello,LCD)
+Add: $dll(vcppdotnetplugin,2,12.5,7.5)
+Heart: $dll(vcppdotnetplugin,3,,)
+Counter: $dll(vcppdotnetplugin,4,,)
+Runtime: $dll(vcppdotnetplugin,20,,)
+[[END]]

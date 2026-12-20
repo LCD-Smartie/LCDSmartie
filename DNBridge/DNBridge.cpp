@@ -1,193 +1,193 @@
 #include "stdafx.h"
-#include <msclr\auto_gcroot.h>
-#include <msclr\marshal_cppstd.h>
- 
+#include <string>
+#include <cstring>
+#include <vcclr.h>
+
 using namespace System;
+using namespace System::IO;
 using namespace System::Reflection;
 using namespace System::Text;
-using namespace System::Runtime::InteropServices;
 using namespace System::Collections::Generic;
 
-const int maxPlugins = 100;
-
- ref struct plugin
-{
-	static Assembly^ myAssembly;
-	static Type^ myType;
-	Object^ myObject;
-	array <MethodInfo^>^ myMethods;
-	MethodInfo^ InfoFunc;
-	MethodInfo^ DemoFunc;
-
+ref struct Plugin {
+    Assembly^ assembly;
+    Type^ type;
+    Object^ instance;
+    array<MethodInfo^>^ methods;
+    MethodInfo^ info;
+    MethodInfo^ demo;
+    MethodInfo^ description;
+    MethodInfo^ fini;
 };
 
-ref class  globals {
+ref class Globals {
 public:
-	static array <plugin^>^ plugins = gcnew array<plugin^>(maxPlugins); ;
-	static int numPlugins = 0 ;
+    static List<Plugin^>^ plugins = gcnew List<Plugin^>();
 };
 
-
-extern "C"
+// Each bridge is used by a dedicated, serial plugin host. The byte string is
+// copied by the host before the next call; no unmanaged allocation escapes.
+static std::string returned;
+static char* Result(String^ text)
 {
+    if (text == nullptr) text = String::Empty;
+    array<Byte>^ bytes = Encoding::UTF8->GetBytes(text);
+    if (bytes->Length == 0) returned.clear();
+    else {
+        pin_ptr<Byte> data = &bytes[0];
+        returned.assign(reinterpret_cast<const char*>(static_cast<Byte*>(data)), bytes->Length);
+    }
+    return const_cast<char*>(returned.c_str());
+}
 
-	__declspec(dllexport) void __stdcall SmartieInit(void)
-	{
-		// nothing to init
-	}
+static String^ Decode(const char* text)
+{
+    if (!text || !*text) return String::Empty;
+    return gcnew String(text, 0,
+                         static_cast<int>(strlen(text)), Encoding::UTF8);
+}
 
-	__declspec(dllexport) char* __stdcall BridgeInit(const char* param1, int* id, int* minRefreshInterval)
-	{
-		String^ result = gcnew String("");
+static String^ DescribeError(Exception^ error)
+{
+    if (error->InnerException != nullptr)
+        return "[Exception: " + error->Message + ": " + error->InnerException->Message + "]";
+    return "[Exception: " + error->Message + "]";
+}
 
-		*id = -1;
-		*minRefreshInterval = 0;
+static Plugin^ GetPlugin(int id)
+{
+    if (id < 1 || id > Globals::plugins->Count || Globals::plugins[id - 1] == nullptr)
+        throw gcnew ArgumentException("Invalid managed plugin ID");
+    return Globals::plugins[id - 1];
+}
 
-		if (globals::numPlugins >= maxPlugins)
-			result = "Too many dot net plugins.";
-		else
-		{
-			try
-			{
-				plugin^ current = gcnew plugin();
+static MethodInfo^ Method(Type^ type, String^ name, int count)
+{
+    array<Type^>^ arguments = gcnew array<Type^>(count);
+    for (int i = 0; i < count; ++i) arguments[i] = String::typeid;
+    return type->GetMethod(name, arguments);
+}
 
-				String^ managed_param1 = gcnew String(param1);
-				String^ loadPath = String::Concat("plugins\\", managed_param1);
+extern "C" {
+    __declspec(dllexport) void __stdcall SmartieInit() {}
 
-				String^ classtype = managed_param1;
-				if (classtype->LastIndexOf(".") != -1)
-					classtype = managed_param1->Substring(0, classtype->LastIndexOf("."));
-				classtype = classtype->Concat(classtype, ".LCDSmartie");
+    __declspec(dllexport) char* __stdcall BridgeHealth()
+    {
+        try { return Result("CLR=" + Environment::Version->ToString()); }
+        catch (Exception^ error) { return Result(DescribeError(error)); }
+    }
 
-				current->myAssembly = Assembly::LoadFrom(loadPath);
-				if (current->myAssembly)
-				{
-					current->myType = current->myAssembly->GetType(classtype);
-					if (current->myType)
-					{
-						current->myObject = Activator::CreateInstance(current->myType);
+    __declspec(dllexport) char* __stdcall BridgeInit(const char* filename, int* id, int* interval)
+    {
+        *id = -1;
+        *interval = 0;
+        try {
+            String^ path = Decode(filename);
+            if (!Path::IsPathRooted(path)) path = Path::Combine("plugins", path);
+            Plugin^ plugin = gcnew Plugin();
+            plugin->assembly = Assembly::LoadFrom(Path::GetFullPath(path));
+            String^ className = Path::GetFileNameWithoutExtension(path) + ".LCDSmartie";
+            plugin->type = plugin->assembly->GetType(className, false, true);
+            if (plugin->type == nullptr) {
+                for each (Type^ type in plugin->assembly->GetExportedTypes()) {
+                    if (type->Name == "LCDSmartie") {
+                        if (plugin->type != nullptr) throw gcnew InvalidOperationException("Multiple LCDSmartie classes");
+                        plugin->type = type;
+                    }
+                }
+            }
+            if (plugin->type == nullptr) throw gcnew InvalidOperationException("Plugin does not contain " + className);
+            plugin->methods = gcnew array<MethodInfo^>(20);
+            bool found = false;
+            for (int i = 0; i < 20; ++i) {
+                MethodInfo^ method = Method(plugin->type, "function" + Convert::ToString(i + 1), 2);
+                if (method != nullptr && method->ReturnType == String::typeid) {
+                    plugin->methods[i] = method;
+                    found = true;
+                }
+            }
+            if (!found) throw gcnew InvalidOperationException("Class contains no compatible Smartie methods");
+            plugin->instance = Activator::CreateInstance(plugin->type);
+            MethodInfo^ refresh = Method(plugin->type, "GetMinRefreshInterval", 0);
+            if (refresh != nullptr) *interval = safe_cast<int>(refresh->Invoke(plugin->instance, nullptr));
+            plugin->info = Method(plugin->type, "SmartieInfo", 0);
+            plugin->demo = Method(plugin->type, "SmartieDemo", 0);
+            plugin->description = Method(plugin->type, "SmartieDescribe", 0);
+            if (plugin->description != nullptr && plugin->description->ReturnType != String::typeid)
+                plugin->description = nullptr;
+            plugin->fini = Method(plugin->type, "SmartieFini", 0);
+            Globals::plugins->Add(plugin);
+            *id = Globals::plugins->Count;
+            return Result("");
+        } catch (Exception^ error) { return Result(DescribeError(error)); }
+    }
 
-						if (current->myObject)
-						{
-							current->myMethods = gcnew array<MethodInfo^>(20);
-							bool found = false;
+    __declspec(dllexport) char* __stdcall BridgeFunc(int id, int function, const char* first, const char* second)
+    {
+        try {
+            Plugin^ plugin = GetPlugin(id);
+            if (function < 1 || function > 20 || plugin->methods[function - 1] == nullptr)
+                return Result("[Dll: Function not found]");
+            array<Object^>^ args = gcnew array<Object^>(2);
+            args[0] = Decode(first);
+            args[1] = Decode(second);
+            return Result(safe_cast<String^>(plugin->methods[function - 1]->Invoke(plugin->instance, args)));
+        } catch (Exception^ error) { return Result(DescribeError(error)); }
+    }
 
-							for (int iFunc = 1; iFunc <= 20; iFunc++)
-							{
-								String^ function = String::Concat("function", iFunc.ToString());
-								current->myMethods[iFunc - 1] = current->myType->GetMethod(function);
-								if (current->myMethods[iFunc - 1])
-									found = true;
-							}
+    __declspec(dllexport) char* __stdcall BridgeInfoFunc(int id)
+    {
+        try {
+            Plugin^ plugin = GetPlugin(id);
+            return Result(plugin->info == nullptr ? String::Empty :
+                safe_cast<String^>(plugin->info->Invoke(plugin->instance, nullptr)));
+        } catch (Exception^ error) { return Result(DescribeError(error)); }
+    }
 
-							if (!found)
-								result = "Class contains no Smartie methods!";
-							else
-							{
-								MethodInfo^ minRefresh = current->myType->GetMethod("GetMinRefreshInterval");
-								if (minRefresh)
-								{
-									array <Object^>^ noargs = gcnew array<Object^>(0);
-									Object^ o = minRefresh->Invoke(current->myObject, noargs);
-									*minRefreshInterval = safe_cast<int>(o);
-								}
-								current->InfoFunc = current->myType->GetMethod("SmartieInfo");
-								current->DemoFunc = current->myType->GetMethod("SmartieDemo");
+    __declspec(dllexport) char* __stdcall BridgeDemoFunc(int id)
+    {
+        try {
+            Plugin^ plugin = GetPlugin(id);
+            return Result(plugin->demo == nullptr ? String::Empty :
+                safe_cast<String^>(plugin->demo->Invoke(plugin->instance, nullptr)));
+        } catch (Exception^ error) { return Result(DescribeError(error)); }
+    }
 
-								globals::plugins[globals::numPlugins++] = current;
-								*id = globals::numPlugins;
-							}
-						}
-						else result = "Failed to create an instance";
-					}
-					else result = String::Concat("Plugin does not contain a type of ", classtype);
-				}
-				else result = String::Concat("Failed to load ", loadPath);
-			}
-			catch (Exception^ e) {
-				result = String::Concat("[Exception: ", e->Message);
-				if (e->InnerException)
-					result = String::Concat(result, ": ", e->InnerException->Message);
-				result = String::Concat(result, "]");
-			}
-		}
+    __declspec(dllexport) char* __stdcall BridgeDescribe(int id)
+    {
+        try {
+            Plugin^ plugin = GetPlugin(id);
+            return Result(plugin->description == nullptr ? String::Empty :
+                safe_cast<String^>(plugin->description->Invoke(plugin->instance, nullptr)));
+        } catch (Exception^ error) { return Result(DescribeError(error)); }
+    }
 
-		return (char*)(void*)Marshal::StringToHGlobalAnsi(result);		
-	}
+    __declspec(dllexport) char* __stdcall BridgeFunctions(int id)
+    {
+        try {
+            Plugin^ plugin = GetPlugin(id);
+            StringBuilder^ list = gcnew StringBuilder();
+            for (int i = 0; i < 20; ++i) {
+                if (plugin->methods[i] == nullptr) continue;
+                if (list->Length) list->Append(",");
+                list->Append(i + 1);
+            }
+            return Result(list->ToString());
+        } catch (Exception^ error) { return Result(DescribeError(error)); }
+    }
 
-	__declspec(dllexport) char* __stdcall BridgeFunc(int iBridgeId, int iFunc, const char* param1, const char* param2)
-	{
-		int wchars_num = MultiByteToWideChar(CP_UTF8, 0, param1, -1, NULL, 0);
-		wchar_t* wstr = new wchar_t[wchars_num];
-		MultiByteToWideChar(CP_UTF8, 0, param1, -1, wstr, wchars_num);
-		String^ managed_param1 = gcnew String(wstr);
-
-		wchars_num = MultiByteToWideChar(CP_UTF8, 0, param2, -1, NULL, 0);
-		wstr = new wchar_t[wchars_num];
-		MultiByteToWideChar(CP_UTF8, 0, param2, -1, wstr, wchars_num);
-		String^ managed_param2 = gcnew String(wstr);
-
-		String^ result = gcnew String("");
-		plugin^ current = globals::plugins[iBridgeId - 1];
-
-		// 0 based array
-		iFunc--;
-		try
-		{
-			if (!current->myMethods || !current->myMethods[iFunc])
-				result = "[Dll: function not found]";
-			else
-			{
-				array<String^>^ args = gcnew array<String^>(2);
-				args[0] = managed_param1;
-				args[1] = managed_param2;
-
-				result = reinterpret_cast<String^>(current->myMethods[iFunc]->Invoke(current->myObject, args));
-			}
-
-		}
-		catch (Exception^ e) {
-			result = String::Concat("[Exception: ", e->Message);
-			if (e->InnerException)
-				result = String::Concat(result, ": ", e->InnerException->Message);
-			result = String::Concat(result, "]");
-		}
-
-		static char buffer[1024];
-		buffer[0] = 0;
-		if (result != "")
-		{
-			pin_ptr<const wchar_t> wch = PtrToStringChars(result);
-
-			size_t  sizeInBytes = ((result->Length + 1) * 2);
-			char* ch = (char*)malloc(sizeInBytes);
-
-			WideCharToMultiByte(CP_UTF8, 0, wch, -1, ch, sizeInBytes, NULL, NULL);
-
-			strcpy_s(buffer, ch);
-		}
-		return buffer;
-	}
-
-	__declspec(dllexport) char* __stdcall BridgeInfoFunc(int iBridgeId)
-	{
-		plugin^ current = globals::plugins[iBridgeId - 1];
-		if (!current->InfoFunc)
-			return "";
-
-		array <Object^>^ noargs = gcnew array<Object^>(0);
-
-		return (char*)(void*)Marshal::StringToHGlobalAnsi(reinterpret_cast<String^>(current->InfoFunc->Invoke(current->myObject, noargs)));
-	}
-
-	__declspec(dllexport) char* __stdcall BridgeDemoFunc(int iBridgeId)
-	{
-		plugin^ current = globals::plugins[iBridgeId - 1];
-		if (!current->DemoFunc)
-			return "";
-
-		array <Object^>^ noargs = gcnew array<Object^>(0);
-
-		return (char*)(void*)Marshal::StringToHGlobalAnsi(reinterpret_cast<String^>(current->DemoFunc->Invoke(current->myObject, noargs)));
-	}
+    __declspec(dllexport) char* __stdcall BridgeFini(int id)
+    {
+        try {
+            Plugin^ plugin = GetPlugin(id);
+            Globals::plugins[id - 1] = nullptr;
+            try {
+                if (plugin->fini != nullptr) plugin->fini->Invoke(plugin->instance, nullptr);
+            } finally {
+                IDisposable^ disposable = dynamic_cast<IDisposable^>(plugin->instance);
+                if (disposable != nullptr) delete disposable;
+            }
+            return Result("");
+        } catch (Exception^ error) { return Result(DescribeError(error)); }
+    }
 }

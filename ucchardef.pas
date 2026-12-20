@@ -5,7 +5,7 @@ unit UCCharDef;
 interface
 
 uses
-  Classes, SysUtils, Forms, Controls, Graphics, Dialogs, StdCtrls, Buttons, StrUtils, UUtils, UConfig;
+  Classes, SysUtils, Forms, Controls, Graphics, Dialogs, StdCtrls, Buttons, UConfig;
 
 //type
 //  TCustomArray = array[0..7] of byte;
@@ -27,6 +27,7 @@ type
     Edit7: TEdit;
     Edit8: TEdit;
     Label1: TLabel;
+    GlyphExampleLabel, SlotHeader, DefinitionHeader, PreviewHeader, ActionHintLabel: TLabel;
     Label2: TLabel;
     Label3: TLabel;
     Label4: TLabel;
@@ -44,6 +45,7 @@ type
     SpeedButton7: TSpeedButton;
     SpeedButton8: TSpeedButton;
     procedure EditChange(Sender: TObject);
+    procedure ClearDefinitionClick(Sender: TObject);
     procedure FormCreate(Sender: TObject);
     procedure LoadCCharSpeedButtonGlyphs;
     procedure CustomCharToButtonGlyph(Button: TSpeedButton; CustomArray: TCustomArray);
@@ -52,6 +54,7 @@ type
   public
     EditArray: array [1..8] of TEdit;
     buttonArray: array [1..8] of TSpeedButton;
+    procedure ShowScreenNumber(Number: Integer);
   end;
 
 var
@@ -59,41 +62,21 @@ var
 
 implementation
 
+uses UIconUtils;
+
 {$R *.lfm}
 
 { TCCharDefForm }
 
-function CustomStringToCustomArray(CString: String): TCustomArray;
-var
-  CustomArray: TCustomArray;
-  i: Integer;
-  iPosStart, iPosEnd: Integer;
+procedure TCCharDefForm.ShowScreenNumber(Number: Integer);
 begin
-  CustomArray := default(TCustomArray);
-  if pos('$CustomChar(', CString) > 0 then
-  begin
-  iPosEnd := pos(',', CString);
-  iPosEnd := pos(',', CString, iPosEnd);
-  for i := 0 to 6 do
-  begin
-    iPosStart := iPosEnd + 1;
-    iPosEnd := PosEx(',', CString, iPosStart);
-    try
-      CustomArray[i] := StrToIntN(CString, iPosStart, iPosEnd-iPosStart);
-    except
-      exit;
-    end;
-  end;
-  iPosStart := iPosEnd + 1;
-  iPosEnd := pos(')', CString, iPosStart);
-  CustomArray[7] := StrToIntN(CString, iPosStart, iPosEnd-iPosStart);
-  end;
-  result := CustomArray;
+  Caption := 'Advanced Char Definitions - Screen ' + IntToStr(Number);
 end;
 
 procedure TCCharDefForm.FormCreate(Sender: TObject);
 var
-  i: integer;
+  i: Integer;
+  ClearButton: TBitBtn;
 begin
   EditArray[1] := Edit1; EditArray[2] := Edit2;
   EditArray[3] := Edit3; EditArray[4] := Edit4;
@@ -105,7 +88,20 @@ begin
   buttonArray[7] := SpeedButton7; buttonArray[8] := SpeedButton8;
 
   for i := 1 to 8 do
+  begin
     EditArray[i].OnChange := EditChange;
+    ClearButton := TBitBtn.Create(Self);
+    ClearButton.Parent := Self;
+    ClearButton.SetBounds(485, EditArray[i].Top, 60, EditArray[i].Height);
+    ClearButton.Caption := 'Clear';
+    ClearButton.Spacing := Scale96ToForm(3);
+    DrawEditActionIcon(ClearButton.Glyph, eaiEraser, Scale96ToForm(18));
+    ClearButton.Hint := 'Clear the screen definition for slot ' + IntToStr(i);
+    ClearButton.ShowHint := True;
+    ClearButton.Tag := i;
+    ClearButton.TabStop := False;
+    ClearButton.OnClick := ClearDefinitionClick;
+  end;
 
   LoadCCharSpeedButtonGlyphs;
 end;
@@ -135,15 +131,34 @@ end;
 
 procedure TCCharDefForm.LoadCCharSpeedButtonGlyphs;
 var
-  loop: integer;
-  CustomArray: TCustomArray;
+  Row, Slot: Integer;
+  Glyph: TCustomArray;
+  Definition: String;
 begin
-  for loop := 1 to 8 do
+  for Row := 1 to 8 do
   begin
-    CustomArray := default(TCustomArray);
-    CustomArray := CustomStringToCustomArray(EditArray[loop].Text);
-    CustomCharToButtonGlyph(buttonArray[loop], CustomArray);
+    Definition := Trim(EditArray[Row].Text);
+    if not TryParseCustomGlyphDefinition(Definition, Slot, Glyph) then
+    begin
+      Glyph := Default(TCustomArray);
+      if Definition = '' then
+        buttonArray[Row].Hint := 'Empty slot'
+      else
+        buttonArray[Row].Hint := 'Invalid definition. Use a slot number and eight row values.';
+    end
+    else if Slot <> Row then
+      buttonArray[Row].Hint := 'This command defines slot ' + IntToStr(Slot) +
+        '. Match the first number to the slot shown at the left.'
+    else
+      buttonArray[Row].Hint := 'Preview of slot ' + IntToStr(Row);
+    buttonArray[Row].ShowHint := True;
+    CustomCharToButtonGlyph(buttonArray[Row], Glyph);
   end;
+end;
+
+procedure TCCharDefForm.ClearDefinitionClick(Sender: TObject);
+begin
+  EditArray[TBitBtn(Sender).Tag].Clear;
 end;
 
 procedure TCCharDefForm.EditChange(Sender: TObject);

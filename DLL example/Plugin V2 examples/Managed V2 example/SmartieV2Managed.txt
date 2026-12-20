@@ -1,0 +1,13 @@
+[[INFO]]
+Developer: LCD Smartie examples
+Version: 2.0
+[[END]]
+[[DEMO]]
+Echo: $dll(SmartieV2Managed,1,Hello,LCD)
+Add numbers: $dll(SmartieV2Managed,2,12.5,7.5)
+Heart character: $dll(SmartieV2Managed,3,,)
+Counter: $dll(SmartieV2Managed,4,,)
+Runtime: $dll(SmartieV2Managed,20,,)
+Change case: $dll(SmartieV2Managed,5,LCD Smartie,upper)
+Repeat indicator: $dll(SmartieV2Managed,6,true,2)
+[[END]]

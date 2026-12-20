@@ -1,21 +1,34 @@
-Microsoft Visual Studio Solution File, Format Version 8.00
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "csharpplugin", "csharpplugin.csproj", "{821B05CC-23DE-41D1-9DFA-3807BF51A088}"
-	ProjectSection(ProjectDependencies) = postProject
-	EndProjectSection
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "csharpplugin", "csharpplugin.csproj", "{D4605FFF-C3B3-47AA-AE53-B51F00142F54}"
 EndProject
 Global
-	GlobalSection(SolutionConfiguration) = preSolution
-		Debug = Debug
-		Release = Release
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Debug|x64 = Debug|x64
+		Debug|x86 = Debug|x86
+		Release|Any CPU = Release|Any CPU
+		Release|x64 = Release|x64
+		Release|x86 = Release|x86
 	EndGlobalSection
-	GlobalSection(ProjectConfiguration) = postSolution
-		{821B05CC-23DE-41D1-9DFA-3807BF51A088}.Debug.ActiveCfg = Debug|.NET
-		{821B05CC-23DE-41D1-9DFA-3807BF51A088}.Debug.Build.0 = Debug|.NET
-		{821B05CC-23DE-41D1-9DFA-3807BF51A088}.Release.ActiveCfg = Release|.NET
-		{821B05CC-23DE-41D1-9DFA-3807BF51A088}.Release.Build.0 = Release|.NET
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{D4605FFF-C3B3-47AA-AE53-B51F00142F54}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{D4605FFF-C3B3-47AA-AE53-B51F00142F54}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{D4605FFF-C3B3-47AA-AE53-B51F00142F54}.Debug|x64.ActiveCfg = Debug|x64
+		{D4605FFF-C3B3-47AA-AE53-B51F00142F54}.Debug|x64.Build.0 = Debug|x64
+		{D4605FFF-C3B3-47AA-AE53-B51F00142F54}.Debug|x86.ActiveCfg = Debug|x86
+		{D4605FFF-C3B3-47AA-AE53-B51F00142F54}.Debug|x86.Build.0 = Debug|x86
+		{D4605FFF-C3B3-47AA-AE53-B51F00142F54}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{D4605FFF-C3B3-47AA-AE53-B51F00142F54}.Release|Any CPU.Build.0 = Release|Any CPU
+		{D4605FFF-C3B3-47AA-AE53-B51F00142F54}.Release|x64.ActiveCfg = Release|x64
+		{D4605FFF-C3B3-47AA-AE53-B51F00142F54}.Release|x64.Build.0 = Release|x64
+		{D4605FFF-C3B3-47AA-AE53-B51F00142F54}.Release|x86.ActiveCfg = Release|x86
+		{D4605FFF-C3B3-47AA-AE53-B51F00142F54}.Release|x86.Build.0 = Release|x86
 	EndGlobalSection
-	GlobalSection(ExtensibilityGlobals) = postSolution
-	EndGlobalSection
-	GlobalSection(ExtensibilityAddIns) = postSolution
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
 	EndGlobalSection
 EndGlobal

@@ -28,81 +28,68 @@ unit UData;
 interface
 
 uses
-  Classes, SysUtils, UDataEmail,math;
-
-const
-  // if this is increased, increase the 3 legacyloader function ID's also
-  iMaxPluginFuncs = 20;
-  finiFuncId = 21;
-  infoFuncId = 22;
-  demoFuncId = 23;
+  Classes, SysUtils, UDataEmail, Math, UConfig, SyncObjs, UPluginHost, UPluginDescription;
 
 type
-  TMyProc = function(param1: pchar; param2: pchar): Pchar; stdcall;
-  TFiniProc = procedure(); stdcall;
-  TinfoProc = function(): Pchar; stdcall;
-  TdemoProc = function(): Pchar; stdcall;
-  TBridgeProc = function(iBridgeId: Integer; iFunc: Integer; param1: pchar; param2: pchar): Pchar; stdcall;
-  TBridgeInfoProc = function(iBridgeId: Integer): Pchar; stdcall;
-  TBridgeDemoProc = function(iBridgeId: Integer): Pchar; stdcall;
-  {$IF Defined(CPUX64)}
-  TSharedMem=record
-    LibraryID: Integer;
-    LibraryPath: Array[1..255] of char;
-    LibraryFunc: Integer;
-    LibraryParam1: Array[1..2048] of char;
-    LibraryParam2: Array[1..2048] of char;
-    LibraryResult: Array[1..2048] of char;
+  TPluginCacheEntry = class
+    Value: String;
+    Timestamp: QWord;
+    Generation: Cardinal;
   end;
-  PTSharedMem=^TSharedMem;
-  {$IFEND}
 
-  TDll = Record
-    sName: String;
-    hDll: HMODULE;
-    bBridge: Boolean;
-    legacyDll: boolean;
-    iBridgeId: Integer;
-    functions: Array [1..iMaxPluginFuncs] of TMyProc;
-    bridgeFunc: TBridgeProc;
-    bridgeInfoFunc: TBridgeInfoProc;
-    bridgeDemoFunc: TBridgeDemoProc;
-    finiFunc: TFiniProc;
-    infoFunc:  TinfoProc;
-    demoFunc:  TdemoProc;
-    uiLastRefreshed: Cardinal;  // time when Dll results were refreshed.
-    uiMinRefreshInterval: Cardinal; // min Refresh interval between refreshes.
-    bArch32: boolean;
-  end;
+  TDataStorage = array[0..100] of String;
+  TBarGlyphSlots = array[1..8] of Boolean;
+  TGlyphOwner = (goEmpty, goGlobal, goScreen, goInline, goPlugin);
+  TGlyphOwners = array[1..8] of TGlyphOwner;
 
   TData = Class(TObject)
   private
-    cacheresult_lastFindPlugin: Cardinal;
-    cache_lastFindPlugin: String;
-    uiScreenStartTime: Cardinal; // time that new start refresh started (used by plugin cache code)
     bNewScreenEvent: Boolean;
     bForceRefresh: Boolean;
+    PreviewUnavailable, PreviewFlash, PreviewRefreshPlugins: Boolean;
+    PreviewThreadID: TThreadID;
+    ActionValuePreview: Boolean;
+    PreviewStorage: TDataStorage;
+    PreviewWidth, PreviewScreenNumber, PreviewDepth: Integer;
+    PreviewGlyphs: TGlyphBank;
+    BarCollecting, BarRendering: Boolean;
+    BarGlyphs: TGlyphBank;
+    BarReserved: TBarGlyphSlots;
+    BarOwners: TGlyphOwners;
+    PluginGlyphDepth: Integer;
+    PreviewPluginCache, PreviewRefreshedKeys: TStringList;
+    PreviewCacheLock: SyncObjs.TCriticalSection;
 
     // DLL plugins
-    dlls: Array of TDll;
-    uiTotalDlls: Cardinal;
-    sDllResults: array of string;
-    iDllResults: Integer;
+    FPlugins: TPluginManager;
+    FPluginCache, FPluginOccurrences: TStringList;
+
 
     // email thread
     EmailThread : TEmailDataThread;  // keep a copy for mainline "GotMail"
 
     DataThreads : TList;  // of TDataThread
 
+    function PluginCacheKey(Index, Func: Integer; const A, B: String): String;
+    function ScreenPluginValue(Index, Func: Integer; const A, B, Key: String; ExpectedGeneration: Cardinal): String;
+    procedure ClearPluginCache;
+    procedure ClearPreviewPluginCache;
+    procedure SuppressPreviewExternalVariables(var Line: String);
+    function IsPreviewMode: Boolean;
+    function FindPreviewPluginResult(const Key: String; PluginIndex: Integer; out Value: String; ExpectedGeneration: Cardinal): Boolean;
+    procedure RememberPreviewPluginResult(const Key, Value: String; PluginIndex: Integer; ExpectedGeneration: Cardinal);
+    property PreviewMode: Boolean read IsPreviewMode;
     // other variables
     procedure ResolveOtherVariables(var line: String);
     procedure ResolveTimeVariable(var line: String);
     procedure ResolveStringFunctionVariables(var line: String);
+    procedure ResolveStyledBars(var Line: String);
+    procedure ReserveBarReferences(const Line: String);
     procedure ResolveLCDFunctionVariables(var line: String);
     // file data
     procedure ResolveFileVariables(var line: String);
     // dll plugins
-    procedure LoadPlugin(sDllName: String; bDotNet: Boolean = false);
+    function ResolvePluginAnswer(const Answer: String; Row: Integer): String;
     procedure ResolvePluginVariables(var line: String; qstattemp: Integer;
       bCacheResults: Boolean);
 
@@ -110,31 +97,51 @@ type
     function  GetGotEmail : boolean;
   public
     cLastKeyPressed: Char;
-    storage: array [0..100] of string;
+    storage: TDataStorage;
+    procedure EvaluatePreview(const ScreenData: UConfig.TScreen; ScreenNumber, Width, Height: Integer;
+      Flash, RefreshPlugins: Boolean; var Glyphs: TGlyphBank; out Lines: TScreenText; out Unavailable: Boolean);
+    procedure EvaluateActionValue(const Expression: String; PreviewOnly: Boolean; out Value, Diagnostic: String);
+    procedure BeginStyledBarFrame(const Sources: TGlyphSources);
+    procedure FinishStyledBarFrame(var Lines: TScreenText; Height: Integer; var Glyphs: TGlyphBank);
+    procedure EndStyledBarFrame;
     procedure ScreenStart;
     procedure ScreenEnd;
     procedure NewScreen(bYes: Boolean);
     function change(line: String; qstattemp: Integer = 1;
       bCacheResults: Boolean = false): String;
     function CallPlugin(uiDll: Integer; iFunc: Integer;
-                    const sParam1: String; const sParam2:String) : String;
+                    const sParam1: String; const sParam2:String; ExpectedGeneration: Cardinal = 0) : String;
+    function CallPluginToken(uiDll: Integer; const FunctionToken, A, B: String): String;
     function FindPlugin(const sDllName: String): Cardinal;
     function GetPluginInfo(dllName: string) : String;
     function GetPluginDemos(dllName: string) : String;
+    function GetPluginFunctions(const Name: String): String;
+    function GetPluginDescription(const Name: String): String;
+    function GetPluginFunctionDescriptions(const Name: String;
+      out Descriptions: TPluginFunctionDescriptions): Boolean;
     function GetPluginArch(dllName: string) : integer;
+    function GetPluginStatus(const Name: String): String;
+    function PluginDiagnostics: String;
+    function PluginDirect(const Name: String): Boolean;
+    procedure SetPluginDirect(const Name: String; Direct: Boolean);
+    procedure RestartPlugin(const Name: String);
     constructor Create;
     destructor Destroy; override;
     function CanExit: Boolean;
+    procedure StartDataThreads;
     procedure RefreshDataThreads;
     //
     property GotEmail : boolean read GetGotEmail;
   end;
 
+// Standalone sample with its own character bank; never evaluates plugins or writes to LCD.
+function BuildBarSample(Style, Percent, Width: Integer; out Glyphs: TGlyphBank): String;
+
 implementation
 
 uses
   Windows, Forms, Dialogs, StrUtils, Winsock,
-  UMain, UUtils, UConfig,
+  UMain, UUtils,
   DataThread, UDataNetwork, UDataDisk, UDataGame, UDataSystem,
   UDataBoinc,  UDataFolding, UDataRSS, UDataDNet,
   UDataWinamp, UDataSender, UDataPerf;
@@ -147,17 +154,6 @@ uses
 ///////////////////////////////////////////////////////////////////////////////
 ///////////////////////////////////////////////////////////////////////////////
 
-var
-  dllmessage: string;
-  {$IF Defined(CPUX64)}
-  LegacySharedMem: PTSharedMem;
-  hMap: THandle;
-  hLegacyLoadLibraryRunning: THandle;
-  hLegacyLoadLibraryEvent: THandle;
-  hLegacyCallFunctionEvent: THandle;
-  hLegacyRecvEvent: THandle;
-  LegacyLoaderStarted: boolean;
-  {$IFEND}
 constructor TData.Create;
 var
 //  status: Integer;
@@ -170,109 +166,60 @@ begin
 //  if status <> 0 then
 //     raise Exception.Create('WSAStartup failed');
 
-  {$IF Defined(CPUX64)}
-  LegacyLoaderStarted := false;
-  {$IFEND}
+  FPlugins := TPluginManager.Create(ExtractFilePath(Application.ExeName) + 'plugins');
+  FPluginCache := TStringList.Create;
+  FPluginCache.CaseSensitive := True;
+  FPluginCache.Sorted := True;
+  FPluginOccurrences := TStringList.Create;
+  FPluginOccurrences.CaseSensitive := True;
+  FPluginOccurrences.Sorted := True;
 
-  uiTotalDlls := 0;
-
+  PreviewCacheLock := SyncObjs.TCriticalSection.Create;
+  PreviewRefreshedKeys := TStringList.Create;
+  PreviewRefreshedKeys.CaseSensitive := True;
+  PreviewPluginCache := TStringList.Create;
+  PreviewPluginCache.CaseSensitive := True;
   DataThreads := TList.Create;
 
   EmailThread := TEmailDataThread.Create;  // keep a copy for mainline GotEmail call
-  EmailThread.Start;
   DataThreads.Add(EmailThread);
 
   DataThread := TGameDataThread.Create;
-  DataThread.Start;
   DataThreads.Add(DataThread);
 
   DataThread := TNetworkDataThread.Create;
-  DataThread.Start;
   DataThreads.Add(DataThread);
 
   DataThread := TDiskDataThread.Create;
-  DataThread.Start;
   DataThreads.Add(DataThread);
 
   DataThread := TSystemDataThread.Create;
-  DataThread.Start;
   DataThreads.Add(DataThread);
 
   DataThread := TBOINCDataThread.Create;
-  DataThread.Start;
   DataThreads.Add(DataThread);
 
   DataThread := TFoldingDataThread.Create;
-  DataThread.Start;
   DataThreads.Add(DataThread);
 
   DataThread := TDNetDataThread.Create;
-  DataThread.Start;
   DataThreads.Add(DataThread);
   
   DataThread := TSenderDataThread.Create;
-  DataThread.Start;
   DataThreads.Add(DataThread);
 
   DataThread := TPerfDataThread.Create;
-  DataThread.Start;
   DataThreads.Add(DataThread);
 
   DataThread := TRSSDataThread.Create;
-  DataThread.Start;
   DataThreads.Add(DataThread);
 end;
 
 function TData.CanExit: Boolean;
-var
-  uiDll: Cardinal;
-  Loop : longint;
-  {$IF Defined(CPUX64)}
-  waitresult:dword;
-  {$IFEND}
+var Loop: Integer;
 begin
-  for Loop := 0 to DataThreads.Count-1 do begin
-    TDataThread(DataThreads[Loop]).Terminate;
-  end;
-
-  // close all plugins
-  for uiDll:=1 to uiTotalDlls do
-  begin
-    try
-      {$IF Defined(CPUX64)}
-      if dlls[uiDll-1].legacyDll then
-      begin
-        LegacySharedMem^.LibraryID := dlls[uiDll-1].iBridgeId;
-        LegacySharedMem^.LibraryFunc := finiFuncId;
-        setevent(hLegacyCallFunctionEvent);
-        waitresult := WaitForSingleObject(hLegacyRecvEvent,10000);
-        if (waitresult = WAIT_TIMEOUT) then
-          raise Exception.Create('Plugin '+dlls[uiDll-1].sName+'Legacy Plugin close library time out');
-        continue;
-      end;
-      {$IFEND}
-
-      if (dlls[uiDll-1].hDll <> 0) then
-      begin
-        // call SmartieFini if it exists
-        if (Assigned(dlls[uiDll-1].finiFunc)) then
-        begin
-          try
-            dlls[uiDll-1].finiFunc();
-          except
-            on E: Exception do
-              raise Exception.Create('Plugin '+dlls[uiDll-1].sName+' had an exception during closedown: '
-              + E.Message);
-          end;
-        end;
-        FreeLibrary(dlls[uiDll-1].hDll);
-      end;
-    except
-    end;
-    dlls[uiDll-1].hDll := 0;
-  end;
-  uiTotalDlls := 0;
-
+  for Loop := 0 to DataThreads.Count - 1 do TDataThread(DataThreads[Loop]).Terminate;
+  FPlugins.Shutdown;
   Result := True;
 end;
 
@@ -287,15 +234,33 @@ begin
   end;
 
   DataThreads.Free;
+  FPlugins.Free;
+  ClearPluginCache;
+  FPluginCache.Free;
+  FPluginOccurrences.Free;
+  ClearPreviewPluginCache;
+  PreviewPluginCache.Free;
+  PreviewRefreshedKeys.Free;
+  PreviewCacheLock.Free;
   WSACleanup();
 
   inherited;
+end;
+
+procedure TData.StartDataThreads;
+var
+  Loop: Integer;
+begin
+  for Loop := 0 to DataThreads.Count - 1 do
+    TDataThread(DataThreads[Loop]).Start;
 end;
 
 procedure TData.RefreshDataThreads;
 var
   Loop : longint;
 begin
+  // Invalidate the plugin cache for the next screen render as well.
+  bForceRefresh := True;
   for Loop := 0 to DataThreads.Count-1 do begin
     TDataThread(DataThreads[Loop]).ForceRefresh;
   end;
@@ -318,8 +283,7 @@ end;
 
 procedure TData.ScreenStart;
 begin
-  iDllResults := 0;
-  uiScreenStartTime := GetTickCount();
+  FPluginOccurrences.Clear;
 end;
 
 procedure TData.ScreenEnd;
@@ -327,23 +291,470 @@ begin
   bForceRefresh := false;
 end;
 
+const
+  // Original glyph rows from barra functions 1, 2, 3, 5 and 7.
+  // https://github.com/Limbos-goodies-for-LCDSmartie/barra
+  // Index 0 is empty; indices 1..5 represent filled pixel columns.
+  StyledBarCount = 5;
+  StyledBarGlyphs: array[1..StyledBarCount, 0..5] of TCustomArray = (
+    ((0,31,0,0,0,0,31,0), (0,31,0,16,16,0,31,0),
+     (0,31,0,24,24,0,31,0), (0,31,0,28,28,0,31,0),
+     (0,31,0,30,30,0,31,0), (0,31,0,31,31,0,31,0)),
+    ((0,0,0,0,21,0,0,0), (0,0,0,16,21,0,0,0),
+     (0,0,0,24,29,0,0,0), (0,0,0,28,29,0,0,0),
+     (0,0,0,30,31,0,0,0), (0,0,0,31,31,0,0,0)),
+    ((0,0,0,0,0,31,0,0), (0,0,16,16,16,23,0,0),
+     (0,0,24,24,24,27,0,0), (0,0,28,28,28,29,0,0),
+     (0,0,30,30,30,30,0,0), (0,0,31,31,31,31,0,0)),
+    ((0,0,21,0,0,0,21,0), (0,0,21,0,16,0,21,0),
+     (0,0,21,8,16,8,21,0), (0,0,21,8,20,8,21,0),
+     (0,0,12,10,20,10,21,0), (0,0,21,10,21,10,21,0)),
+    ((31,0,31,0,31,0,31,0), (31,16,31,0,31,16,31,0),
+     (31,24,31,0,31,24,31,0), (31,28,31,0,31,28,31,0),
+     (31,30,31,0,31,30,31,0), (31,31,31,0,31,31,31,0)));
+  StyledBarNames: array[1..StyledBarCount] of String = ('$Bar1', '$Bar2', '$Bar3', '$Bar4', '$Bar5');
+
+function HasStyledBar(const Line: String): Boolean;
+var Style: Integer;
+begin
+  if Pos('$Bar', Line) > 0 then
+    for Style := Low(StyledBarNames) to High(StyledBarNames) do
+      if Pos(StyledBarNames[Style] + '(', Line) > 0 then Exit(True);
+  Result := False;
+end;
+
+procedure TData.BeginStyledBarFrame(const Sources: TGlyphSources);
+var Slot: Integer;
+begin
+  BarCollecting := True;
+  BarRendering := False;
+  FillChar(BarReserved, SizeOf(BarReserved), 0);
+  for Slot := 1 to 8 do
+    case Sources[Slot] of
+      gsGlobal: BarOwners[Slot] := goGlobal;
+      gsScreen: BarOwners[Slot] := goScreen;
+      else BarOwners[Slot] := goEmpty;
+    end;
+end;
+
+procedure TData.EndStyledBarFrame;
+begin
+  BarCollecting := False;
+  BarRendering := False;
+end;
+
+procedure TData.ReserveBarReferences(const Line: String);
+var I, Code: Integer; Rest, Prefix, Postfix: String;
+    Args: array[1..maxArgs] of String; NumArgs: Cardinal;
+  procedure ReserveCode(Value: Integer);
+  begin
+    case Value of
+      0..15: BarReserved[(Value mod 8) + 1] := True;
+      176: BarReserved[1] := True;
+      158: BarReserved[2] := True;
+      128..130: BarReserved[Value - 127] := True;
+      131..136: BarReserved[Value - 128] := True;
+    end;
+  end;
+begin
+  for I := 1 to Length(Line) do ReserveCode(Ord(Line[I]));
+  // In deferred lines, character and legacy bar commands may still be textual.
+  Rest := Line;
+  while decodeArgs(Rest, '$Chr', maxArgs, Args, Prefix, Postfix, NumArgs) do
+  begin
+    if (NumArgs = 1) and TryStrToInt(Trim(Args[1]), Code) then ReserveCode(Code)
+    else for I := 1 to 8 do BarReserved[I] := True;
+    Rest := Postfix;
+  end;
+  if Pos('$Bar(', Line) > 0 then
+  begin
+    BarReserved[3] := True;
+    BarReserved[4] := True;
+  end;
+end;
+
+function RenderStyledBar(Style, Width, Filled: Integer; UseCustom: Boolean;
+  var Glyphs: TGlyphBank; var UsedSlots: TBarGlyphSlots; const Owners: TGlyphOwners): String;
+var Count: Integer;
+  function TryRender(PixelCount: Integer; out Text: String): Boolean;
+  var Bank: TGlyphBank; Reserved: TBarGlyphSlots; Slot, Cell, Pixels: Integer;
+      Mapping: array[0..5] of Integer;
+    function AllocateGlyph(Amount: Integer): Integer;
+    var I: Integer; Owner: TGlyphOwner;
+    begin
+      for I := 1 to 8 do
+        if (Reserved[I] or (Owners[I] <> goEmpty)) and
+          CompareMem(@Bank[I], @StyledBarGlyphs[Style, Amount], SizeOf(TCustomArray)) then
+        begin
+          Reserved[I] := True;
+          Exit(I);
+        end;
+      // Prefer unused slots, then borrow unreferenced global and screen chars.
+      // Inline and plugin definitions are fixed and can never be borrowed.
+      for Owner := goEmpty to goScreen do
+        for I := 1 to 8 do
+          if not Reserved[I] and (Owners[I] = Owner) then
+          begin
+            Reserved[I] := True;
+            Bank[I] := StyledBarGlyphs[Style, Amount];
+            Exit(I);
+          end;
+      Result := 0;
+    end;
+  begin
+    Text := '';
+    Bank := Glyphs;
+    Reserved := UsedSlots;
+    FillChar(Mapping, SizeOf(Mapping), 0);
+    for Cell := 0 to Width - 1 do
+    begin
+      Pixels := EnsureRange(PixelCount - Cell * 5, 0, 5);
+      if Mapping[Pixels] = 0 then Mapping[Pixels] := AllocateGlyph(Pixels);
+      Slot := Mapping[Pixels];
+      if Slot = 0 then Exit(False);
+      Text := Text + Chr(Slot - 1);
+    end;
+    Glyphs := Bank;
+    UsedSlots := Reserved;
+    Result := True;
+  end;
+begin
+  Result := '';
+  if Width = 0 then Exit;
+  Count := EnsureRange((Filled + 2) div 5, 0, Width);
+  if UseCustom then
+  begin
+    if TryRender(Filled, Result) then Exit;
+    // Two custom patterns can keep the requested style at whole-cell resolution.
+    if TryRender(Count * 5, Result) then Exit;
+  end;
+  // CGRAM capacity exhausted: use full and empty ROM characters only.
+  Result := StringOfChar(#255, Count) + StringOfChar('_', Width - Count);
+end;
+
+function StyledBarFillPixels(Current, Total: Double; Width: Integer): Integer;
+begin
+  Result := 0;
+  if (Current > 0) and (Total > 0) then
+    if Current >= Total then Result := Width * 5
+    else Result := Floor(Current / Total * (Width * 5) + 1e-10);
+end;
+
+function RenderLegacyBar(SpaceCount, Filled: Integer): String;
+var Cell: Integer;
+begin
+  if Filled > SpaceCount then Filled := SpaceCount;
+  Result := '';
+  for Cell := 1 to Filled div 3 do Result := Result + #255;
+  if Filled mod 3 = 1 then Result := Result + Chr(131);
+  if Filled mod 3 = 2 then Result := Result + Chr(132);
+  for Cell := 1 to Round(SpaceCount / 3) - Length(Result) do Result := Result + '_';
+end;
+
+function BuildBarSample(Style, Percent, Width: Integer; out Glyphs: TGlyphBank): String;
+var Owners: TGlyphOwners; UsedSlots: TBarGlyphSlots; Slot, Definition: Integer;
+    Glyph: TCustomArray;
+begin
+  Glyphs := Default(TGlyphBank);
+  Width := EnsureRange(Width, 1, MaxCols);
+  Percent := EnsureRange(Percent, 0, 100);
+  if Style = 0 then
+  begin
+    // Use the standard legacy custom characters for the sample.
+    for Definition := Low(DefaultGlobalGlyphs) to High(DefaultGlobalGlyphs) do
+      if TryParseCustomGlyphDefinition(DefaultGlobalGlyphs[Definition], Slot, Glyph) then Glyphs[Slot] := Glyph;
+    Exit(RenderLegacyBar(Width * 3, Round(Percent * (Width * 3) / 100)));
+  end;
+  if (Style < Low(StyledBarNames)) or (Style > High(StyledBarNames)) then Exit('');
+  Owners := Default(TGlyphOwners);
+  UsedSlots := Default(TBarGlyphSlots);
+  Result := RenderStyledBar(Style, Width, StyledBarFillPixels(Percent, 100, Width),
+    True, Glyphs, UsedSlots, Owners);
+end;
+
+procedure TData.ResolveStyledBars(var Line: String);
+var Args: array[1..maxArgs] of String; Prefix, Postfix: String;
+    NumArgs: Cardinal; Style, Candidate, First, Found, Width, Filled: Integer; Current, Total: Double;
+begin
+  while HasStyledBar(Line) do
+  begin
+    Style := 0;
+    First := MaxInt;
+    for Candidate := Low(StyledBarNames) to High(StyledBarNames) do
+    begin
+      Found := Pos(StyledBarNames[Candidate] + '(', Line);
+      if (Found > 0) and (Found < First) then
+      begin
+        Style := Candidate;
+        First := Found;
+      end;
+    end;
+    if (Style = 0) or not decodeArgs(Line, StyledBarNames[Style], maxArgs, Args, Prefix, Postfix, NumArgs) then Exit;
+    try
+      RequiredParameters(NumArgs, 2, 3);
+      Current := StrToFloat(change(Args[1]), localeFormat);
+      if NumArgs = 2 then
+      begin
+        Total := 100;
+        Width := StrToInt(change(Args[2]));
+      end
+      else
+      begin
+        Total := StrToFloat(change(Args[2]), localeFormat);
+        Width := StrToInt(change(Args[3]));
+      end;
+      if IsNan(Current) or IsInfinite(Current) or IsNan(Total) or IsInfinite(Total) then
+        raise EConvertError.Create('Invalid numeric value');
+      Width := EnsureRange(Width, 0, MaxCols);
+      Filled := StyledBarFillPixels(Current, Total, Width);
+      Line := Prefix + RenderStyledBar(Style, Width, Filled, BarRendering, BarGlyphs, BarReserved, BarOwners) + Postfix;
+    except
+      on E: Exception do Line := Prefix + PrintException('[' + Copy(StyledBarNames[Style], 2, MaxInt) + ': ' + CleanString(E.Message) + ']') + Postfix;
+    end;
+  end;
+end;
+
+procedure TData.FinishStyledBarFrame(var Lines: TScreenText; Height: Integer; var Glyphs: TGlyphBank);
+var Row: Integer; Pending: Boolean;
+begin
+  Pending := False;
+  for Row := 1 to Height do if HasStyledBar(Lines[Row]) then Pending := True;
+  BarCollecting := False;
+  if not Pending then
+  begin
+    for Row := 1 to Height do RestoreScreenErrorLiterals(Lines[Row]);
+    Exit;
+  end;
+  // All data and inline definitions have been evaluated before allocating CGRAM.
+  for Row := 1 to Height do ReserveBarReferences(Lines[Row]);
+  BarGlyphs := Glyphs;
+  BarRendering := True;
+  try
+    for Row := 1 to Height do
+      if HasStyledBar(Lines[Row]) and BeginScreenErrorEvaluation then
+      try
+        ResolveStringFunctionVariables(Lines[Row]);
+      finally
+        EndScreenErrorEvaluation(Lines[Row], True);
+      end;
+    Glyphs := BarGlyphs;
+  finally
+    BarRendering := False;
+    for Row := 1 to Height do RestoreScreenErrorLiterals(Lines[Row]);
+  end;
+end;
+
+function TData.IsPreviewMode: Boolean;
+begin
+  Result := (PreviewThreadID <> 0) and (PreviewThreadID = GetCurrentThreadID);
+end;
+
+function TData.FindPreviewPluginResult(const Key: String; PluginIndex: Integer; out Value: String; ExpectedGeneration: Cardinal): Boolean;
+var
+  Index: Integer; Entry: TPluginCacheEntry; Session: TPluginSession;
+begin
+  PreviewCacheLock.Enter;
+  try
+    Index := PreviewPluginCache.IndexOf(Key);
+    Result := Index >= 0;
+    if Result then
+    begin
+      Entry := TPluginCacheEntry(PreviewPluginCache.Objects[Index]);
+      Session := FPlugins.Sessions[PluginIndex];
+      Result := Assigned(Session) and (Entry.Generation = Session.Generation) and
+        (Session.Alive or IsPluginDiagnostic(Entry.Value)) and
+        ((ExpectedGeneration = 0) or (Session.Generation = ExpectedGeneration));
+      if Result then Value := Entry.Value;
+    end;
+  finally
+    PreviewCacheLock.Leave;
+  end;
+end;
+
+procedure TData.RememberPreviewPluginResult(const Key, Value: String; PluginIndex: Integer; ExpectedGeneration: Cardinal);
+var Index: Integer; Entry: TPluginCacheEntry;
+begin
+  PreviewCacheLock.Enter;
+  try
+    if (ExpectedGeneration <> 0) and
+      (FPlugins.Sessions[PluginIndex].Generation <> ExpectedGeneration) then Exit;
+    Index := PreviewPluginCache.IndexOf(Key);
+    if Index >= 0 then Entry := TPluginCacheEntry(PreviewPluginCache.Objects[Index])
+    else
+    begin
+      if PreviewPluginCache.Count >= 256 then
+      begin
+        PreviewPluginCache.Objects[0].Free;
+        PreviewPluginCache.Delete(0);
+      end;
+      Entry := TPluginCacheEntry.Create;
+      PreviewPluginCache.AddObject(Key, Entry);
+    end;
+    Entry.Value := Value;
+    Entry.Generation := FPlugins.Sessions[PluginIndex].Generation;
+  finally PreviewCacheLock.Leave; end;
+end;
+
+procedure TData.ClearPreviewPluginCache;
+var I: Integer;
+begin
+  PreviewCacheLock.Enter;
+  try
+    for I := 0 to PreviewPluginCache.Count - 1 do PreviewPluginCache.Objects[I].Free;
+    PreviewPluginCache.Clear;
+  finally PreviewCacheLock.Leave; end;
+end;
+
+procedure TData.SuppressPreviewExternalVariables(var Line: String);
+var
+  Args: array[1..MaxArgs] of String;
+  Prefix, Postfix: String;
+  Count: Cardinal;
+
+  procedure ReplaceExternal(const Command, Placeholder: String);
+  begin
+    while DecodeArgs(Line, Command, MaxArgs, Args, Prefix, Postfix, Count) do
+    begin
+      PreviewUnavailable := True;
+      Line := Prefix + Placeholder + Postfix;
+    end;
+  end;
+
+begin
+  ReplaceExternal('$Sender', '[remote]');
+  ReplaceExternal('$LogFile', '[log]');
+  ReplaceExternal('$File', '[file]');
+end;
+
+procedure TData.EvaluatePreview(const ScreenData: UConfig.TScreen; ScreenNumber, Width, Height: Integer;
+  Flash, RefreshPlugins: Boolean; var Glyphs: TGlyphBank; out Lines: TScreenText; out Unavailable: Boolean);
+var
+  Row: Integer;
+  Sources: TGlyphSources;
+  BaseGlyphs: TGlyphBank;
+begin
+  PreviewStorage := storage;
+  PreviewThreadID := GetCurrentThreadID;
+  PreviewUnavailable := False;
+  PreviewWidth := Width;
+  PreviewScreenNumber := ScreenNumber;
+  PreviewFlash := Flash;
+  PreviewRefreshPlugins := RefreshPlugins;
+  PreviewRefreshedKeys.Clear;
+  PreviewGlyphs := Glyphs;
+  PreviewDepth := 0;
+  config.ResolveGlyphsForScreen(ScreenData, BaseGlyphs, Sources);
+  BeginStyledBarFrame(Sources);
+  try
+    for Row := 1 to Height do
+      Lines[Row] := change(ScreenData.line[Row].text, Row);
+    FinishStyledBarFrame(Lines, Height, PreviewGlyphs);
+    for Row := 1 to Height do
+    begin
+      if ScreenData.line[Row].center then
+        Lines[Row] := CenterText(Lines[Row], Width);
+      if Pos('$', Lines[Row]) > 0 then PreviewUnavailable := True;
+    end;
+    Glyphs := PreviewGlyphs;
+    Unavailable := PreviewUnavailable;
+  finally
+    EndStyledBarFrame;
+    PreviewThreadID := 0;
+    PreviewRefreshPlugins := False;
+    PreviewRefreshedKeys.Clear;
+    PreviewStorage := Default(TDataStorage);
+    PreviewDepth := 0;
+  end;
+
+  for Row := 1 to Height - 1 do
+    if ScreenData.line[Row].contNextLine then
+      Lines[Row + 1] := Copy(Lines[Row], Width + 1, MaxInt);
+end;
+
+procedure TData.EvaluateActionValue(const Expression: String; PreviewOnly: Boolean;
+  out Value, Diagnostic: String);
+begin
+  Value := '';
+  Diagnostic := '';
+  if PreviewOnly then
+  begin
+    PreviewStorage := storage;
+    PreviewThreadID := GetCurrentThreadID;
+    ActionValuePreview := True;
+    PreviewUnavailable := False;
+    PreviewRefreshPlugins := True;
+    PreviewFlash := LCDSmartieDisplayForm.doesflash;
+    PreviewWidth := config.width;
+    PreviewScreenNumber := LCDSmartieDisplayForm.CurrentScreen;
+    PreviewDepth := 0;
+    PreviewRefreshedKeys.Clear;
+    PreviewGlyphs := Default(TGlyphBank);
+  end;
+  BeginActionDiagnosticCapture;
+  try
+    try
+      Value := change(Expression);
+    except
+      on E: Exception do Diagnostic := E.Message;
+    end;
+  finally
+    if Diagnostic = '' then Diagnostic := EndActionDiagnosticCapture
+    else EndActionDiagnosticCapture;
+    if PreviewOnly then
+    begin
+      if PreviewUnavailable and (Diagnostic = '') then Diagnostic := 'Value unavailable in preview.';
+      ActionValuePreview := False;
+      PreviewThreadID := 0;
+      PreviewRefreshPlugins := False;
+      PreviewRefreshedKeys.Clear;
+      PreviewStorage := Default(TDataStorage);
+      PreviewDepth := 0;
+    end;
+  end;
+  if (Diagnostic = '') and (Pos('$', Expression) = 1) and (Value = Expression) then
+    Diagnostic := 'Unresolved LCD Smartie command.';
+end;
+
 function TData.change(line: String; qstattemp: Integer = 1;
    bCacheResults: Boolean = false): String;
 label
   endChange;
 var
-  Loop : longint;
+  Loop, GameScreen: Integer;
 begin
+  if PreviewMode then
+  begin
+    if PreviewDepth >= 12 then
+    begin
+      PreviewUnavailable := True;
+      Exit(PrintException('[Data: evaluation limit exceeded]'));
+    end;
+    Inc(PreviewDepth);
+  end;
+  if not BeginScreenErrorEvaluation then
+  begin
+    if PreviewMode then Dec(PreviewDepth);
+    Exit(PrintException('[Data: evaluation limit exceeded]'));
+  end;
   try
+  try
+      if PreviewMode and not ActionValuePreview then SuppressPreviewExternalVariables(Line);
       for Loop := 0 to DataThreads.Count-1 do begin
-        TDataThread(DataThreads[Loop]).ResolveVariables(Line);
+        if TObject(DataThreads[Loop]) is TGameDataThread then
+        begin
+          if PreviewMode then GameScreen := PreviewScreenNumber
+          else GameScreen := LCDSmartieDisplayForm.activeScreen;
+          TGameDataThread(DataThreads[Loop]).ResolveGameVariables(Line, qstattemp, GameScreen);
+        end
+        else if not PreviewMode or ActionValuePreview or not (TObject(DataThreads[Loop]) is TSenderDataThread) then
+          TDataThread(DataThreads[Loop]).ResolveVariables(Line);
         if (Pos('$', line) = 0) then goto endChange;
       end;
 
       ResolvePluginVariables(line, qstattemp, bCacheResults);
       if (Pos('$', line) = 0) then goto endChange;
       ResolveOtherVariables(Line);
-      ResolveFileVariables(Line);
+      if not PreviewMode or ActionValuePreview then ResolveFileVariables(Line);
       if (Pos('$', line) = 0) then goto endChange;
       ResolveLCDFunctionVariables(Line);
       ResolveWinampVariables(line);
@@ -351,7 +762,9 @@ begin
       ResolveTimeVariable(Line);
 
 endChange:
-  ResolveStringFunctionVariables(Line); // only do these after all others resolved
+  // Styled bars must wait until all screen rows have revealed their custom chars.
+  if not (BarCollecting and HasStyledBar(Line)) then
+    ResolveStringFunctionVariables(Line); // only do these after all others resolved
   except
     on E: Exception do
     begin
@@ -366,6 +779,10 @@ endChange:
   line := StringReplace(line, #226+#128+#153, #39, [rfReplaceAll]); // Utf8 apostrophe
   line := StringReplace(line, #239+#191+#189, '?', [rfReplaceAll]); // un-representable character
   result := line;
+  finally
+    EndScreenErrorEvaluation(Result, BarCollecting or BarRendering);
+    if PreviewMode then Dec(PreviewDepth);
+  end;
 end;
 
 
@@ -397,7 +814,7 @@ var
   args: Array [1..maxArgs] of String;
   prefix, postfix: String;
   numArgs: Cardinal;
-  spacecount : Integer;
+  spacecount, StorageIndex: Integer;
   ccount: double;
   tempst : String;
   iPos1, iPos2 : Integer;
@@ -408,19 +825,38 @@ begin
   fmt := DefaultFormatSettings;
   fmt.DecimalSeparator := '.';
 
-  while decodeArgs(line, '$ActionEnabled', maxArgs, args, prefix, postfix, numargs) do begin
-    if lowercase(config.actionsArray[strtoint(args[1]), 5]) = 'true' then
-      tempst := '1'
-    else
-      tempst := '0';
-    line := prefix + tempst + postfix;
+  while decodeArgs(line, '$ActionEnabled', maxArgs, args, prefix, postfix, numargs) do
+  begin
+    try
+      RequiredParameters(numargs, 1, 1);
+      StorageIndex := StrToInt(args[1]);
+      if (StorageIndex < Low(config.actionsArray)) or (StorageIndex > High(config.actionsArray)) then
+        raise ERangeError.Create('Action index out of range.');
+      if LowerCase(config.actionsArray[StorageIndex, 5]) = 'true' then
+        tempst := '1'
+      else
+        tempst := '0';
+      line := prefix + tempst + postfix;
+    except
+      on E: Exception do
+        line := prefix + PrintException('[ActionEnabled: ' + E.Message + ']') + postfix;
+    end;
   end;
 
-  while decodeArgs(line, '$ScreenReso', maxArgs, args, prefix, postfix, numargs) do begin
-    screenResolution := IntToStr(Screen.Monitors[strtoint(args[1])].Width) + 'x' +
-      IntToStr(Screen.Monitors[strtoint(args[1])].Height);
-
-    line := prefix + screenResolution  + postfix;
+  while decodeArgs(line, '$ScreenReso', maxArgs, args, prefix, postfix, numargs) do
+  begin
+    try
+      RequiredParameters(numargs, 1, 1);
+      StorageIndex := StrToInt(args[1]);
+      if (StorageIndex < 0) or (StorageIndex >= Screen.MonitorCount) then
+        raise ERangeError.Create('Monitor index out of range.');
+      screenResolution := IntToStr(Screen.Monitors[StorageIndex].Width) + 'x' +
+        IntToStr(Screen.Monitors[StorageIndex].Height);
+      line := prefix + screenResolution + postfix;
+    except
+      on E: Exception do
+        line := prefix + PrintException('[ScreenReso: ' + E.Message + ']') + postfix;
+    end;
   end;
 
   if (pos('$ScreenReso', line) <> 0) then
@@ -444,7 +880,7 @@ begin
   if pos('$ScreenChanged', line) <> 0 then
   begin
     spacecount := 0;
-    if (bNewScreenEvent) then
+    if bNewScreenEvent and (not PreviewMode or ActionValuePreview) then
       spacecount := 1;
 
     line := StringReplace(line, '$ScreenChanged', IntToStr(spacecount), [rfReplaceAll]);
@@ -481,7 +917,11 @@ begin
   begin
     try
       RequiredParameters(numargs, 2, 2);
-      storage[strtoint(change(args[2]))] := change(args[1]);
+      StorageIndex := StrToInt(change(args[2]));
+      if (StorageIndex < Low(storage)) or (StorageIndex > High(storage)) then
+        raise ERangeError.Create('Storage index out of range.');
+      if PreviewMode then PreviewStorage[StorageIndex] := change(args[1])
+      else storage[StorageIndex] := change(args[1]);
       line := prefix + postfix;
     except
       on E: Exception do line := prefix + PrintException('[Count: '
@@ -495,7 +935,11 @@ begin
     ccount := 0;
     try
       RequiredParameters(numargs, 1, 1);
-      line := prefix + storage[strtoint(change(args[1]))] + postfix;
+      StorageIndex := StrToInt(change(args[1]));
+      if (StorageIndex < Low(storage)) or (StorageIndex > High(storage)) then
+        raise ERangeError.Create('Storage index out of range.');
+      if PreviewMode then line := prefix + PreviewStorage[StorageIndex] + postfix
+      else line := prefix + storage[StorageIndex] + postfix;
     except
       on E: Exception do line := prefix + PrintException('[Count: '
         + CleanString(E.Message) + ']') + postfix;
@@ -565,7 +1009,10 @@ begin
 
   while pos('$ActiveScreen', line) <> 0 do
   begin
-    line := StringReplace(line, '$ActiveScreen', IntToStr(LCDSmartieDisplayForm.CurrentScreen), [rfReplaceAll])
+    if PreviewMode then
+      line := StringReplace(line, '$ActiveScreen', IntToStr(PreviewScreenNumber), [rfReplaceAll])
+    else
+      line := StringReplace(line, '$ActiveScreen', IntToStr(LCDSmartieDisplayForm.CurrentScreen), [rfReplaceAll])
   end;
 
 end;
@@ -573,19 +1020,26 @@ end;
 procedure TData.ResolveTimeVariable(var line: String);
 var
   tempst, line2 : String;
+  StartPos, EndPos: Integer;
 begin
   while pos('$Time(', line) <> 0 do
   begin
+    StartPos := Pos('$Time(', Line);
+    EndPos := PosEx(')', Line, StartPos + 6);
     try
-      line2 := copy(line, pos('$Time(', line) + 6, length(line));
+      line2 := copy(line, StartPos + 6, length(line));
       if (pos(')', line2) = 0) then
         raise Exception.Create('No ending bracket');
       line2 := copy(line2, 1, pos(')', line2)-1);
       tempst := formatdatetime(line2, now, localeFormat);
       line := StringReplace(line, '$Time(' + line2 + ')', tempst, []);
     except
-      on E: Exception do line := StringReplace(line, '$Time(', PrintException('[Time: '
-        + CleanString(E.Message) + ']'), []);
+      on E: Exception do
+      begin
+        if EndPos = 0 then EndPos := Length(Line);
+        Delete(Line, StartPos, EndPos - StartPos + 1);
+        Insert(PrintException('[Time: ' + E.Message + ']'), Line, StartPos);
+      end;
     end;
   end;
 end;
@@ -597,7 +1051,9 @@ var
   args: Array [1..maxArgs] of String;
   prefix, postfix: String;
   numArgs: Cardinal;
-  r,g,b: integer;
+  r,g,b, Slot: Integer;
+  Glyph: TCustomArray;
+  Origin: TGlyphOwner;
 begin
   iPos1 :=  pos('$CustomChar(', line);
   while (iPos1 <> 0) do
@@ -606,21 +1062,40 @@ begin
       iPos2 := PosEx(')', line, iPos1+12);
       if (iPos2 = 0) then
         raise Exception.Create('No ending bracket');
-      LCDSmartieDisplayForm.customchar(AnsiMidStr(line, iPos1+12, iPos2-(iPos1+12)));
+      if not TryParseCustomGlyphRows(Copy(Line, iPos1 + 12, iPos2 - (iPos1 + 12)), Slot, Glyph) then
+        raise Exception.Create('Invalid char definition');
+      if PluginGlyphDepth > 0 then Origin := goPlugin else Origin := goInline;
+      // Source priority is evaluated per slot; only same or higher owners can replace it.
+      if not BarCollecting or (Origin >= BarOwners[Slot]) then
+      begin
+        if BarCollecting then
+        begin
+          BarOwners[Slot] := Origin;
+          BarReserved[Slot] := True;
+        end;
+        if PreviewMode then PreviewGlyphs[Slot] := Glyph
+        else LCDSmartieDisplayForm.customchar(AnsiMidStr(line, iPos1+12, iPos2-(iPos1+12)));
+      end;
       Delete(line, iPos1, iPos2-iPos1+1);
     except
-      on E: Exception do line := StringReplace(line, '$CustomChar(', PrintException(
-        '[CustomChar: ' + CleanString(E.Message) + ']'), []);
+      on E: Exception do
+      begin
+        if iPos2 = 0 then iPos2 := Length(Line);
+        Delete(Line, iPos1, iPos2 - iPos1 + 1);
+        Insert(PrintException('[CustomChar: ' + E.Message + ']'), Line, iPos1);
+      end;
     end;
     iPos1 :=  PosEx('$CustomChar(', line, iPos1);
   end;
 
-  while (pos('$Flash(', line) <> 0) do
+  while (pos('$Flash(', line) <> 0) and not (BarCollecting and HasStyledBar(Line)) do
   begin
     try
-      line2 := copy(line, pos('$Flash(', line) + 7, (pos('$)$',
-        line))-(pos('$Flash(', line) + 7));
-      if (LCDSmartieDisplayForm.doesflash) then
+      iPos1 := Pos('$Flash(', Line);
+      iPos2 := PosEx('$)$', Line, iPos1 + 7);
+      if iPos2 = 0 then raise Exception.Create('Missing closing $)$');
+      line2 := Copy(Line, iPos1 + 7, iPos2 - iPos1 - 7);
+      if (PreviewMode and PreviewFlash) or ((not PreviewMode) and LCDSmartieDisplayForm.doesflash) then
       begin
         spaceline := '';
         for h := 1 to length(line2) do
@@ -632,12 +1107,17 @@ begin
       begin
         spaceline := line2;
       end;
-      if pos('$)$', line) <> 0 then line := StringReplace(line, '$Flash('
-        + line2 + '$)$', spaceline, [])
-      else line := StringReplace(line, '$Flash(', 'ERROR', []);
+      Delete(Line, iPos1, iPos2 + 3 - iPos1);
+      Insert(spaceline, Line, iPos1);
     except
-      on E: Exception do line := StringReplace(line, '$Flash(', PrintException('[Flash: '
-        + CleanString(E.Message) + ']'), []);
+      on E: Exception do
+      begin
+        iPos1 := Pos('$Flash(', Line);
+        iPos2 := PosEx('$)$', Line, iPos1 + 7);
+        if iPos2 = 0 then iPos2 := Length(Line) else Inc(iPos2, 2);
+        Delete(Line, iPos1, iPos2 - iPos1 + 1);
+        Insert(PrintException('[Flash: ' + E.Message + ']'), Line, iPos1);
+      end;
     end;
   end;
 
@@ -655,7 +1135,7 @@ begin
       if r < 0 then r := 0;
       if g < 0 then g := 0;
       if b < 0 then b := 0;
-      LCDSmartieDisplayForm.lcd.SetColor(r, g, b);
+      if not PreviewMode then LCDSmartieDisplayForm.lcd.SetColor(r, g, b);
       line := prefix + postfix;
     except
       on E: Exception do line := prefix + PrintException('[Color: '
@@ -670,11 +1150,12 @@ var
   args: Array [1..maxArgs] of String;
   prefix, postfix: String;
   numArgs: Cardinal;
-  h, x, iPos1, iPos2, iPos3: Integer;
+  x, iPos1, iPos2, iPos3: Integer;
   spacecount : Integer;
   spaceline : string;
-  STHDBar: String;
 begin
+  ResolveStyledBars(Line);
+  if BarRendering and (Pos('$Flash(', Line) > 0) then ResolveLCDFunctionVariables(Line);
 
   iPos1 := pos('$Right(', line);
   while iPos1 <> 0 do
@@ -694,8 +1175,13 @@ begin
       if (spacecount >  iPos2-(iPos1+7)) then
         Insert(DupeString(' ', spacecount-(iPos2-(iPos1+7))), line, iPos1);
     except
-      on E: Exception do line := StringReplace(line, '$Right(', PrintException('[Right: '
-        + CleanString(E.Message) + ']'), []);
+      on E: Exception do
+      begin
+        if iPos2 = 0 then iPos3 := 0;
+        if iPos3 = 0 then iPos3 := Length(Line) else Inc(iPos3);
+        Delete(Line, iPos1, iPos3 - iPos1 + 1);
+        Insert(PrintException('[Right: ' + E.Message + ']'), Line, iPos1);
+      end;
     end;
 
     iPos1 := PosEx('$Right(',line,iPos1);
@@ -706,8 +1192,12 @@ begin
   begin
     try
       RequiredParameters(numargs, 1, 2);
-      if (numargs = 1) then spacecount := config.width
+      if numargs = 1 then
+      begin
+        if PreviewMode then spacecount := PreviewWidth else spacecount := config.width;
+      end
       else spacecount := StrToInt(change(args[2]));
+      if PreviewMode then spacecount := EnsureRange(spacecount, 0, MaxCols);
 
       line := prefix + CenterText(change(args[1]), spacecount) + postfix;
     except
@@ -732,6 +1222,7 @@ begin
     try
       RequiredParameters(numargs, 1, 1);
       spacecount := StrToInt(change(args[1]));
+      if PreviewMode then spacecount := EnsureRange(spacecount, 0, MaxCols);
       spaceline := '';
 
       if spacecount > length(prefix) then
@@ -750,21 +1241,14 @@ begin
     try
       RequiredParameters(numargs, 3, 3);
       spacecount := strtoint(change(args[3]))*3;
+      if PreviewMode then spacecount := EnsureRange(spacecount, 0, MaxCols * 3);
 
       if (StrToFloat(change(args[2]), localeFormat) <> 0) then
         x := round(StrToFloat(change(args[1]), localeFormat)
                   * spacecount / StrToFloat(change(args[2]), localeFormat))
       else x := 0;
 
-      if x > spacecount then x := spacecount;
-      STHDBar := '';
-      for h := 1 to (x div 3) do STHDBar := STHDBar + #255 ;
-      if (x mod 3 = 1) then STHDBar := STHDBar + chr(131);
-      if (x mod 3 = 2) then STHDBar := STHDBar + chr(132);
-      for h := 1 to round(spacecount/3)-Length(STHDBar) do STHDBar :=
-        STHDBar + '_';
-
-      line := prefix + STHDBar + postfix;
+      line := prefix + RenderLegacyBar(spacecount, x) + postfix;
     except
       on E: Exception do line := prefix + PrintException('[Bar: '
         + CleanString(E.Message) + ']') + postfix;
@@ -803,8 +1287,8 @@ begin
   begin
     try
       hdcounter := hdcounter + 1;
-      if hdcounter > 4 then line := StringReplace(line, '$LogFile(',
-        'error', []);
+      if hdcounter > 4 then
+        raise Exception.Create('Too many log file commands');
 
       sFileloc := change(args[1]);
       if (sFileloc[1] = '"') and (sFileloc[Length(sFileLoc)] = '"') then
@@ -877,542 +1361,256 @@ end;
 ///////////////////////////////////////////////////////////////////////////////
 
 
-procedure TData.ResolvePluginVariables(var line: String; qstattemp: Integer;
-  bCacheResults: Boolean);
-var
-  args: Array [1..maxArgs] of String;
-  prefix, postfix: String;
-  numArgs: Cardinal;
-  sAnswer: String;
-  uiPlugin: Cardinal;
-  uiMinRefresh: Cardinal;
-  bCallPlugin: Boolean;
+function TData.ResolvePluginAnswer(const Answer: String; Row: Integer): String;
 begin
-  while decodeArgs(line, '$dll', maxArgs, args, prefix, postfix, numargs) do
+  Inc(PluginGlyphDepth);
+  try
+    Result := change(Answer, Row);
+  finally
+    Dec(PluginGlyphDepth);
+  end;
+end;
+
+function TData.PluginCacheKey(Index, Func: Integer; const A, B: String): String;
+begin
+  // Length prefixes preserve arbitrary commas, separators and nested results.
+  Result := IntToStr(Index) + ':' + IntToStr(Func) + ':' +
+    IntToStr(Length(A)) + ':' + A + IntToStr(Length(B)) + ':' + B;
+end;
+
+procedure TData.ClearPluginCache;
+var I: Integer;
+begin
+  for I := 0 to FPluginCache.Count - 1 do FPluginCache.Objects[I].Free;
+  FPluginCache.Clear;
+end;
+
+function TData.ScreenPluginValue(Index, Func: Integer; const A, B, Key: String; ExpectedGeneration: Cardinal): String;
+var Occurrence, CacheIndex: Integer; CacheKey: String; Entry: TPluginCacheEntry;
+    Session: TPluginSession; Tick, Interval: QWord;
+begin
+  Session := FPlugins.Sessions[Index];
+  if Session = nil then Exit('[Dll: Plugin could not be loaded]');
+  if (ExpectedGeneration <> 0) and (Session.Generation <> ExpectedGeneration) then
+    Exit('[Dll: Plugin restarted; retry named function]');
+  CacheIndex := FPluginOccurrences.IndexOf(Key);
+  if CacheIndex < 0 then
+  begin
+    Occurrence := 1;
+    FPluginOccurrences.AddObject(Key, TObject(PtrInt(Occurrence)));
+  end
+  else
+  begin
+    Occurrence := PtrInt(FPluginOccurrences.Objects[CacheIndex]) + 1;
+    FPluginOccurrences.Objects[CacheIndex] := TObject(PtrInt(Occurrence));
+  end;
+  // Separate occurrences of an identical expression preserve the historical
+  // behavior of plugins whose functions advance an internal cursor or state.
+  CacheKey := IntToStr(Occurrence) + ':' + Key;
+  CacheIndex := FPluginCache.IndexOf(CacheKey);
+  Tick := GetTickCount64;
+  Interval := Max(QWord(Max(0, config.dllPeriod)), QWord(Session.Interval));
+  if CacheIndex >= 0 then
+  begin
+    Entry := TPluginCacheEntry(FPluginCache.Objects[CacheIndex]);
+    if not bForceRefresh and Session.Alive and
+      (Entry.Generation = Session.Generation) and (Tick - Entry.Timestamp < Interval) then
+      Exit(Entry.Value);
+  end
+  else
+  begin
+    if FPluginCache.Count >= 4096 then
+    begin
+      FPluginCache.Objects[0].Free;
+      FPluginCache.Delete(0);
+    end;
+    Entry := TPluginCacheEntry.Create;
+    FPluginCache.AddObject(CacheKey, Entry);
+  end;
+  Result := CallPlugin(Index, Func, A, B, ExpectedGeneration);
+  if (ExpectedGeneration <> 0) and (Session.Generation <> ExpectedGeneration) then
+  begin Entry.Generation := 0; Entry.Timestamp := 0; Exit; end;
+  Entry.Value := Result;
+  Entry.Timestamp := GetTickCount64;
+  Entry.Generation := Session.Generation;
+end;
+
+procedure TData.ResolvePluginVariables(var Line: String; qstattemp: Integer;
+  bCacheResults: Boolean);
+var Args: array[1..MaxArgs] of String; Prefix, Postfix, Answer, Key, PluginName, A, B,
+    FunctionToken, AliasError: String;
+    NumArgs, ExpectedGeneration: Cardinal; PluginIndex, Func: Integer;
+begin
+  while DecodeArgs(Line, '$dll', MaxArgs, Args, Prefix, Postfix, NumArgs) do
   begin
     try
-      RequiredParameters(numargs, 4, 4);
-
-      uiPlugin := FindPlugin(change(args[1]));
-      if (bCacheResults) and (not bForceRefresh) then
+      RequiredParameters(NumArgs, 4, 4);
+      PluginName := change(Args[1]);
+      FunctionToken := change(Args[2]);
+      ExpectedGeneration := 0;
+      if TryStrToInt(FunctionToken, Func) then
       begin
-        if (dlls[uiPlugin].uiMinRefreshInterval < Cardinal(config.dllPeriod)) then
-          uiMinRefresh := config.dllPeriod
-        else
-          uiMinRefresh := dlls[uiPlugin].uiMinRefreshInterval;
-
-        if (uiScreenStartTime <= dlls[uiPlugin].uiLastRefreshed)
-          or (uiScreenStartTime - dlls[uiPlugin].uiLastRefreshed > uiMinRefresh) then
-        begin
-          dlls[uiPlugin].uiLastRefreshed := uiScreenStartTime;
-
-          bCallPlugin := True;
-        end
-        else
-          bCallPlugin := False;
+        if Func = 0 then Func := 10;
+        A := change(Args[3], qstattemp);
+        B := change(Args[4], qstattemp);
+        PluginIndex := FindPlugin(PluginName);
       end
       else
-        bCallPlugin := True; // always call, if new screen or not to be cached.
-
-      if (bCallPlugin) then
       begin
-        try
-          sAnswer := CallPlugin(uiPlugin, StrToInt(change(args[2])), change(args[3], qstattemp), change(args[4], qstattemp));
-        except
-          on E: Exception do
-            sAnswer := PrintException('[Dll: ' + CleanString(E.Message) + ']');
+        if not IsPluginFunctionAlias(FunctionToken) then
+          raise Exception.Create('Invalid function name or number');
+        PluginIndex := FindPlugin(PluginName);
+        if not FPlugins.ResolveAlias(PluginIndex, FunctionToken,
+          not PreviewMode or PreviewRefreshPlugins, Func, ExpectedGeneration, AliasError) then
+        begin
+          if PreviewMode then PreviewUnavailable := True;
+          if PreviewMode and (not PreviewRefreshPlugins) and (AliasError = '') then
+          begin Line := Prefix + '[plugin]' + Postfix; Continue; end;
+          raise Exception.Create(AliasError);
         end;
+        A := change(Args[3], qstattemp);
+        B := change(Args[4], qstattemp);
       end;
-
-      if (bCacheResults) then
+      Key := PluginCacheKey(PluginIndex, Func, A, B);
+      if PreviewMode then
       begin
-        Inc(iDllResults);
-        if (iDllResults >= Length(sDllResults)) then
-           SetLength(sDllResults, iDllResults + 5);
-
-        if (bCallPlugin) then
-          sDllResults[iDllResults] := sAnswer // save result
-        else
-          sAnswer := sDllResults[iDllResults]; // get cached result
+        if PreviewRefreshPlugins and (PreviewRefreshedKeys.IndexOf(Key) < 0) then
+        begin
+          PreviewRefreshedKeys.Add(Key);
+          Answer := CallPlugin(PluginIndex, Func, A, B, ExpectedGeneration);
+          RememberPreviewPluginResult(Key, Answer, PluginIndex, ExpectedGeneration);
+        end
+        else if not FindPreviewPluginResult(Key, PluginIndex, Answer, ExpectedGeneration) then
+        begin
+          PreviewUnavailable := True;
+          Answer := '[plugin]';
+        end;
+      end
+      else
+      begin
+        if bCacheResults then Answer := ScreenPluginValue(PluginIndex, Func, A, B, Key, ExpectedGeneration)
+        else Answer := CallPlugin(PluginIndex, Func, A, B, ExpectedGeneration);
+        RememberPreviewPluginResult(Key, Answer, PluginIndex, ExpectedGeneration);
       end;
-
-      sAnswer := change(sAnswer, qstattemp);
-
-      line := prefix +  sAnswer + postfix;
-    except
-      on E: Exception do
-        line := prefix + PrintException('[Dll: ' + CleanString(E.Message) + ']') + postfix;
+      if IsPluginDiagnostic(Answer) then
+      begin
+        if PreviewMode then PreviewUnavailable := True;
+        Answer := PrintException(Answer);
+      end
+      else Answer := ResolvePluginAnswer(Answer, qstattemp);
+      Line := Prefix + Answer + Postfix;
+    except on E: Exception do
+      Line := Prefix + PrintException('[Dll: ' + CleanString(E.Message) + ']') + Postfix;
     end;
   end;
+end;
+
+function TData.PluginDirect(const Name: String): Boolean;
+var Names: TStringList;
+begin
+  Names := TStringList.Create;
+  try
+    Names.Delimiter := ';';
+    Names.StrictDelimiter := True;
+    Names.CaseSensitive := False;
+    Names.DelimitedText := config.DirectPluginNames;
+    Result := Names.IndexOf(NormalizePluginName(Name)) >= 0;
+  finally Names.Free; end;
 end;
 
 function TData.FindPlugin(const sDllName: String): Cardinal;
-var
-  uiDll: Cardinal;
-  sLoadDllName: String;
-  exceptionString: String;
 begin
-  // for speed reason - check if this is the same plugin as the last one:
-  if (sDllName = cache_lastFindPlugin) then
-    Result := cacheresult_lastFindPlugin
-  else
-  begin
-    // check if we have seen this dll before
-    sLoadDllName := sDllName;
-    if (Pos('.DLL', UpperCase(sLoadDllName)) = 0) then
-      sLoadDllName := sLoadDllName + '.dll';
-    uiDll:=1;
-    while (uiDll<=uiTotalDlls) and (dlls[uiDll-1].sName <> sLoadDllName) do
-      Inc(uiDll);
-    Dec(uiDll);
-
-    if (uiDll >= uiTotalDlls) then
-    begin // we havent seen this one before - load it
-      try
-        LoadPlugin(sLoadDllName);
-      except
-        on E: Exception do
-        begin
-          //showmessage('Load of plugin failed: ' + e.Message); // bloody annoying popup
-          dllmessage := PrintException(E.Message); // save it here instead so we can print it out later
-        end;
-      end;
-    end;
-
-    cacheresult_lastFindPlugin := uiDll;
-    cache_lastFindPlugin := sDllName;
-
-    Result := uiDll;
-  end;
+  Result := FPlugins.Find(sDllName, config.ShowLegacyLoader, PluginDirect(sDllName));
 end;
 
 function TData.CallPlugin(uiDll: Integer; iFunc: Integer;
-                    const sParam1: String; const sParam2:String) : String;
-{$IF Defined(CPUX64)}
-var
-  waitresult: integer;
-{$IFEND}
+  const sParam1, sParam2: String; ExpectedGeneration: Cardinal): String;
 begin
-  {$IF Defined(CPUX64)}
-  if dlls[uiDll].legacyDll{ and (dlls[uiDll].iBridgeId > -0)} then
-  begin
-    LegacySharedMem^.LibraryID := dlls[uiDll].iBridgeId;
-    LegacySharedMem^.LibraryFunc := iFunc;
-    LegacySharedMem^.LibraryParam1 := sParam1;
-    LegacySharedMem^.LibraryParam2 := sParam2;
-    LegacySharedMem^.LibraryResult[1] := #0; //clear this
-    setevent(hLegacyCallFunctionEvent);
-    waitresult := WaitForSingleObject(hLegacyRecvEvent,5000);
-    if (waitresult = WAIT_TIMEOUT) then
-      result := 'Legacy plugin function timed out'
-    else
-    begin
-      result := strpas(@LegacySharedMem.LibraryResult[1]);
-    end;
-  end
-  else
-  {$IFEND}
-
-  if (dlls[uiDll].hDll <> 0) then
-  begin
-    if (iFunc >= 0) and (iFunc <= iMaxPluginFuncs) then
-    begin
-      if (iFunc = 0) then iFunc := 10;
-      try
-        if (dlls[uiDll].bBridge) then
-        begin
-          if (@dlls[uiDll].bridgeFunc = nil) then
-            raise Exception.Create('No Bridge Func');
-          Result := dlls[uiDll].bridgeFunc( dlls[uiDll].iBridgeId, iFunc,
-             pchar(sParam1), pchar(sParam2) );
-        end
-        else if @dlls[uiDll].functions[iFunc] <> nil then
-          Result := dlls[uiDll].functions[iFunc]( pchar(sParam1), pchar(sParam2) )
-        else
-          Result := PrintException('[Dll: Function not found]');
-      except
-        on E: Exception do
-          Result := PrintException('[Dll: ' + CleanString(E.Message) + ']');
-      end;
-    end
-    else
-      Result := PrintException('[Dll: function number out of range]');
-  end
-  else
-    Result := PrintException('[Dll: Can not load plugin]' + dllmessage);
+  if iFunc = 0 then iFunc := 10;
+  if (iFunc < 1) or (iFunc > PluginMaxFunctions) then Exit('[Dll: Function number out of range]');
+  Result := FPlugins.Execute(uiDll, PluginCall, iFunc, sParam1, sParam2, ExpectedGeneration);
 end;
 
-procedure TData.LoadPlugin(sDllName: String; bDotNet: Boolean = false);
-type
-  TBridgeInit = function(dll: PChar; var id: Integer; var refresh: Integer): PChar; stdcall;
-  TMinRefreshFunc = function: Integer; stdcall;
-var
-  uiDll: Cardinal;
-  i: Integer;
-  id: Integer;
-  minRefresh: Integer;
-  initFunc:  procedure; stdcall;
-  minRefreshFunc: TMinRefreshFunc;
-  bridgeInitFunc: TBridgeInit;
-  bFound: Boolean;
-  sLibraryPath: String;
-  sResult: String;
-  {$IF Defined(CPUX64)}
-  waitresult:dword;
-  GUID: TGUID;
-  ShMemID: string;
-  LegacyLoaderShowMode: integer;
-  {$IFEND}
+function TData.CallPluginToken(uiDll: Integer; const FunctionToken, A, B: String): String;
+var FunctionId: Integer; Generation: Cardinal; ErrorText: String;
 begin
-  bFound := false;
-
-  uiDll := uiTotalDlls;
-
-  Inc(uiTotalDlls);
-  SetLength(dlls, uiTotalDlls);
-  dlls[uiDll].sName := sDllName;
-  dlls[uiDll].uiLastRefreshed := 0;
-  dlls[uiDll].uiMinRefreshInterval := 300;
-
-  dlls[uiDll].bBridge := bDotNet;
-  if (bDotNet) then
-    sLibraryPath := 'DNBridge.dll'
-  else
-    sLibraryPath := 'plugins\' + sDllName;
-
-  dlls[uiDll].hDll := safeLoadLibrary(pchar(extractfilepath(application.exename) +
-    sLibraryPath));
-
-  {$IF Defined(CPUX64)}
-  if GetLastError = 193 then
-  begin
-    // Error 193 means invalid image format, in this case it likely
-    // means were trying to load a 32bit dll in a 64bit program
-    dlls[uiDll].legacyDll := true;
-
-    if not LegacyLoaderStarted then
-    begin
-      CreateGUID(GUID);
-      ShMemID := GUIDToString(GUID);
-
-      // create 8k shared memory
-      if  not ( hMap > 0) then
-        hMap := CreateFileMapping(INVALID_HANDLE_VALUE, nil, PAGE_READWRITE, 0, 8192, Pchar('Local\LCDSmartieLegacyPluginLoaderSM' + ShMemID));
-      // map memory window
-      if not (LegacySharedMem <> nil) then
-        LegacySharedMem := MapViewOfFile(hMap, FILE_MAP_ALL_ACCESS, 0, 0, 0);
-
-      // create event objects
-      if  not ( hLegacyLoadLibraryRunning > 0) then
-        hLegacyLoadLibraryRunning := CreateEvent(nil, FALSE, FALSE, Pchar('Local\LCDSmartieLegacyLoadLibraryRunning' + ShMemID));
-      if  not ( hLegacyLoadLibraryEvent > 0) then
-        hLegacyLoadLibraryEvent := CreateEvent(nil, FALSE, FALSE, Pchar('Local\LCDSmartieLegacyLoadLibraryEvent' + ShMemID));
-      if  not ( hLegacyCallFunctionEvent > 0) then
-        hLegacyCallFunctionEvent := CreateEvent(nil, FALSE, FALSE, Pchar('Local\LCDSmartieLegacyCallFunctionEvent' + ShMemID));
-      if  not ( hLegacyRecvEvent > 0) then
-        hLegacyRecvEvent := CreateEvent(nil, FALSE, FALSE, Pchar('Local\LCDSmartieLegacyRecvEvent' + ShMemID));
-
-      // launch wrapper
-      if config.ShowLegacyLoader then
-        LegacyLoaderShowMode := SW_SHOWNORMAL
-      else
-        LegacyLoaderShowMode := 0;
-
-      ShellExecute(0, nil, PChar('LegacyLoader.exe'), PChar(ShMemID+' '+inttostr(LegacyLoaderShowMode)), nil, LegacyLoaderShowMode);
-      LegacyLoaderStarted := true;
-    end;
-
-    LegacySharedMem.LibraryID := -1;
-
-    // tell it to load this dll
-    LegacySharedMem^.LibraryPath := copy(extractfilepath(application.exename) + sLibraryPath,0,255);
-
-    // trigger load of the library. The loader will run SmartieInit and GetMinRefreshInterval functions if they exist
-    setevent(hLegacyLoadLibraryEvent);
-
-    waitresult := WaitForSingleObject(hLegacyRecvEvent,10000); // I would think and hope 10 secs is long enough to wait
-    if (waitresult = WAIT_TIMEOUT) then begin
-      Dec(uiTotalDlls);
-      {dlls[uiDll].iBridgeId := -1;}
-      raise Exception.Create('Legacy Plugin Load library time out' );
-    end;
-
-    if LegacySharedMem.LibraryID < 0 then
-    begin
-      {dlls[uiDll].iBridgeId := -1;}
-      raise Exception.Create(strpas(@LegacySharedMem.LibraryResult));
-      Exit;
-    end;
-
-    // we can make use of the .net iBridgeId here
-    dlls[uiDll].iBridgeId := LegacySharedMem.LibraryID;
-
-    try
-      dlls[uiDll].uiMinRefreshInterval := strtoint(strpas(@LegacySharedMem.LibraryResult));
-    except
-      {dlls[uiDll].iBridgeId := -1;}
-    end;
-    Exit; // don't process any further. For speed plus its not neccessary
-  end;
-  {$IFEND}
-
-  if (dlls[uiDll].hDll <> 0) then
-  begin
-    initFunc := getprocaddress(dlls[uiDll].hDll, PChar('SmartieInit'));
-    if (not Assigned(initFunc)) then
-      initFunc := getprocaddress(dlls[uiDll].hDll, PChar('_SmartieInit@0'));
-
-    dlls[uiDll].finiFunc := getprocaddress(dlls[uiDll].hDll, PChar('SmartieFini'));
-    if (not Assigned(dlls[uiDll].finiFunc)) then
-      dlls[uiDll].finiFunc := getprocaddress(dlls[uiDll].hDll, PChar('_SmartieFini@0'));
-
-    dlls[uiDll].infoFunc := getprocaddress(dlls[uiDll].hDll, PChar('SmartieInfo'));
-    if (not Assigned(dlls[uiDll].infoFunc)) then
-      dlls[uiDll].infoFunc := getprocaddress(dlls[uiDll].hDll, PChar('_SmartieInfo@0'));
-
-    dlls[uiDll].demoFunc := getprocaddress(dlls[uiDll].hDll, PChar('SmartieDemo'));
-    if (not Assigned(dlls[uiDll].demoFunc)) then
-      dlls[uiDll].demoFunc := getprocaddress(dlls[uiDll].hDll, PChar('_SmartieDemo@0'));
-
-    // Call SmartieInit if it exists.
-    if (Assigned(initFunc)) then
-    begin
-      try
-        initFunc();
-      except
-        on E: Exception do
-          raise Exception.Create('Plugin '+sDllName+' had an exception during Init: '
-            + E.Message);
-      end;
-    end;
-
-    if (bDotNet) then
-    begin
-      {$IF Defined(CPUX86)}
-      @bridgeInitFunc := getprocaddress(dlls[uiDll].hDll, PChar('_BridgeInit@12'));
-      {$ELSEIF Defined(CPUX64)}
-      @bridgeInitFunc := getprocaddress(dlls[uiDll].hDll, PChar('BridgeInit'));
-      {$IFEND}
-
-      if (@bridgeInitFunc = nil) then
-        raise Exception.Create('Could not init bridge');
-
-      try
-        sResult := bridgeInitFunc(PChar(dlls[uiDll].sName), id, minRefresh);
-      except
-        on E: Exception do
-          raise Exception.Create('Bridge Init for '+dlls[uiDll].sName+' had an exception: '
-            + E.Message);
-      end;
-      dlls[uiDll].iBridgeId := id;
-      if (id = -1) or (sResult <> '') then
-         raise Exception.Create('Bridge Init for '+dlls[uiDll].sName+' failed with: '
-            + sResult);
-
-      if (minRefresh > 0) then
-        dlls[uiDll].uiMinRefreshInterval := minRefresh;
-
-      {$IF Defined(CPUX86)}
-      @dlls[uiDll].BridgeFunc := getprocaddress(dlls[uiDll].hDll,
-        PChar('_BridgeFunc@16'));
-      @dlls[uiDll].BridgeInfoFunc := getprocaddress(dlls[uiDll].hDll,
-        PChar('_BridgeInfoFunc@4'));
-      @dlls[uiDll].BridgeDemoFunc := getprocaddress(dlls[uiDll].hDll,
-        PChar('_BridgeDemoFunc@4'));
-      {$ELSEIF Defined(CPUX64)}
-      @dlls[uiDll].BridgeFunc := getprocaddress(dlls[uiDll].hDll,
-        PChar('BridgeFunc'));
-
-      @dlls[uiDll].BridgeInfoFunc := getprocaddress(dlls[uiDll].hDll,
-        PChar('BridgeInfoFunc'));
-
-      @dlls[uiDll].BridgeDemoFunc := getprocaddress(dlls[uiDll].hDll,
-        PChar('BridgeDemoFunc'));
-      {$IFEND}
-
-      if (@dlls[uiDll].BridgeFunc = nil) then
-        raise Exception.Create('No Bridge function found.');
-    end
-    else
-    begin
-      for i:= 1 to iMaxPluginFuncs do
-      begin
-        @dlls[uiDll].functions[i] := getprocaddress(dlls[uiDll].hDll,
-          PChar('function' + IntToStr(i)));
-        if (@dlls[uiDll].functions[i] = nil) then
-          @dlls[uiDll].functions[i] := getprocaddress(dlls[uiDll].hDll,
-            PChar('_function' + IntToStr(i)+'@8'));
-        if (@dlls[uiDll].functions[i] <> nil) then
-          bFound := True;
-      end;
-
-      minRefreshFunc := getprocaddress(dlls[uiDll].hDll, PChar('GetMinRefreshInterval'));
-      if (not Assigned(minRefreshFunc)) then
-        minRefreshFunc := getprocaddress(dlls[uiDll].hDll, PChar('_GetMinRefreshInterval@0'));
-
-      if (@minRefreshFunc <> nil) then
-      begin
-        try
-          minRefresh := minRefreshFunc();
-        except
-          on E: Exception do
-            raise Exception.Create('Plugin '+sDllName
-              +' had an exception during GetMinRefreshInterval:' + E.Message);
-        end;
-        if (minRefresh > 0) then
-          dlls[uiDll].uiMinRefreshInterval := minRefresh;
-      end;
-
-      if (not bFound) then
-      begin
-        if (dlls[uiDll].hDll <> 0) then FreeLibrary(dlls[uiDll].hDll);
-        dlls[uiDll].hDll := 0;
-        Dec(uiTotalDlls);
-        LoadPlugin(dlls[uiDll].sName, true);
-      end;
-    end;
-  end
-  else
-    raise Exception.Create('LoadLibrary failed with ' + ErrMsg(GetLastError));
+  if TryStrToInt(FunctionToken, FunctionId) then
+    Exit(CallPlugin(uiDll, FunctionId, A, B));
+  if not FPlugins.ResolveAlias(uiDll, FunctionToken, True, FunctionId, Generation, ErrorText) then
+    Exit('[Dll: ' + ErrorText + ']');
+  Result := CallPlugin(uiDll, FunctionId, A, B, Generation);
 end;
 
-function TData.GetPluginInfo(dllName: string) : String;
-var
-  {$IF Defined(CPUX64)}
-  waitresult: integer;
-  {$IFEND}
-  uiPlugin: integer;
-  R: string;
+function TData.GetPluginInfo(dllName: String): String;
 begin
-  result := '';
-  uiPlugin := FindPlugin(dllName);
-  {$IF Defined(CPUX64)}
-  if dlls[uiPlugin].legacyDll and (dlls[uiPlugin].iBridgeId > -1) then
-  begin
-    LegacySharedMem.LibraryResult[1] := #0;
-    LegacySharedMem^.LibraryID := dlls[uiPlugin].iBridgeId;
-    LegacySharedMem^.LibraryFunc := infoFuncId;
-    setevent(hLegacyCallFunctionEvent);
-    waitresult := WaitForSingleObject(hLegacyRecvEvent,4000);
-    if (waitresult = WAIT_TIMEOUT) then
-      raise Exception.Create('Plugin '+dllName+' exception Legacy Loader timed out')
-    else
-    begin
-      try
-      result := strpas(@LegacySharedMem.LibraryResult[1]);
-      except
-        on E: Exception do
-          raise Exception.Create('Plugin '+dllName+' Legacy Loader had an exception fetching info: '
-            + E.Message);
-      end;
-    end;
-  end
-  else
-  {$IFEND}
-  if (dlls[uiPlugin].bBridge) then
-  begin
-    if (@dlls[uiPlugin].bridgeFunc = nil) then
-      Exit;
-    try
-      R := dlls[uiPlugin].bridgeInfoFunc( dlls[uiPlugin].iBridgeId);
-      if length(R) > 0 then
-        result := R;
-    except
-      on E: Exception do
-      raise Exception.Create('Plugin '+dllName+' DNBridge had an exception fetching info: '
-            + E.Message);
-    end;
-  end
-  else
-  if (Assigned(dlls[uiPlugin].infoFunc)) then
-  begin
-    try
-      result := dlls[uiPlugin].infoFunc;
-    except
-      on E: Exception do
-          raise Exception.Create('Plugin '+dllName+' had an exception fetching info: '
-            + E.Message);
-    end;
-  end;
+  Result := FPlugins.Execute(FindPlugin(dllName), PluginInfo, 0, '', '');
+  if IsPluginDiagnostic(Result) then raise Exception.Create(Result);
 end;
 
-function TData.GetPluginDemos(dllName: string) : String;
-var
-  {$IF Defined(CPUX64)}
-  waitresult: integer;
-  {$IFEND}
-  uiPlugin: integer;
-  R: string;
+function TData.GetPluginDemos(dllName: String): String;
 begin
-  result := '';
-  uiPlugin := FindPlugin(dllName);
-  {$IF Defined(CPUX64)}
-  if dlls[uiPlugin].legacyDll  and (dlls[uiPlugin].iBridgeId > -1) then
-  begin
-    LegacySharedMem.LibraryResult[1] := #0;
-    LegacySharedMem^.LibraryID := dlls[uiPlugin].iBridgeId;
-    LegacySharedMem^.LibraryFunc := demoFuncId;
-    setevent(hLegacyCallFunctionEvent);
-    waitresult := WaitForSingleObject(hLegacyRecvEvent,4000);
-    if (waitresult = WAIT_TIMEOUT) then
-      raise Exception.Create('Plugin '+dllName+' exception Legacy Loader timed out')
-    else
-    begin
-      try
-        result := strpas(@LegacySharedMem.LibraryResult[1]);
-      except
-        on E: Exception do
-          raise Exception.Create('Plugin '+dllName+' Legacy Loader had an exception fetching demos: '
-            + E.Message);
-      end;
-    end;
-  end
-  else
-  {$IFEND}
-  if (dlls[uiPlugin].bBridge) then
-  begin
-    if (@dlls[uiPlugin].bridgeFunc = nil) then
-      Exit;
-
-    try
-      R := dlls[uiPlugin].bridgeDemoFunc(dlls[uiPlugin].iBridgeId);
-      if length(R) > 0 then
-      result := R;
-    except
-      on E: Exception do
-          raise Exception.Create('Plugin '+dllName+' DNBridge had an exception fetching demos: '
-            + E.Message);
-    end;
-  end
-  else
-  if (Assigned(dlls[uiPlugin].demoFunc)) then
-  begin
-    try
-      result := dlls[uiPlugin].demoFunc;
-    except
-      on E: Exception do
-          raise Exception.Create('Plugin '+dllName+' had an exception fetching demos: '
-            + E.Message);
-    end;
-  end;
+  Result := FPlugins.Execute(FindPlugin(dllName), PluginDemo, 0, '', '');
+  if IsPluginDiagnostic(Result) then raise Exception.Create(Result);
 end;
 
-function TData.GetPluginArch(dllName: string) : integer;
-var
-  uiPlugin: integer;
+function TData.GetPluginFunctions(const Name: String): String;
 begin
-  uiPlugin := FindPlugin(dllName);
-  if dlls[uiPlugin].legacyDll and (dlls[uiPlugin].iBridgeId > -1) then
-    result := 2
-  else
-  if dlls[uiPlugin].bBridge and (dlls[uiPlugin].iBridgeId > -1) then
-    result := 3
-  else
-  if (dlls[uiPlugin].hDll > 0) and not dlls[uiPlugin].bBridge then
-    result := 1
-  else
-    result := 0;
+  Result := FPlugins.Execute(FindPlugin(Name), PluginFunctions, 0, '', '');
+  if IsPluginDiagnostic(Result) then raise Exception.Create(Result);
+end;
+
+function TData.GetPluginDescription(const Name: String): String;
+begin
+  Result := FPlugins.Execute(FindPlugin(Name), PluginDescription, 0, '', '');
+  if IsPluginDiagnostic(Result) then Result := '';
+end;
+
+function TData.GetPluginFunctionDescriptions(const Name: String;
+  out Descriptions: TPluginFunctionDescriptions): Boolean;
+begin
+  Result := FPlugins.DescribeFunctions(FindPlugin(Name), True, Descriptions);
+end;
+
+function TData.GetPluginArch(dllName: String): Integer;
+var Session: TPluginSession;
+begin
+  Session := FPlugins.Sessions[FindPlugin(dllName)];
+  if Assigned(Session) then Result := Session.Kind else Result := 0;
+end;
+
+function TData.GetPluginStatus(const Name: String): String;
+begin
+  Result := FPlugins.Status(Name);
+end;
+
+function TData.PluginDiagnostics: String;
+begin
+  Result := FPlugins.Diagnostics;
+end;
+
+procedure TData.RestartPlugin(const Name: String);
+begin
+  FPlugins.Restart(FindPlugin(Name), PluginDirect(Name));
+  ClearPluginCache;
+  ClearPreviewPluginCache;
+end;
+
+procedure TData.SetPluginDirect(const Name: String; Direct: Boolean);
+var Names: TStringList; Canonical: String; I: Integer;
+begin
+  Canonical := NormalizePluginName(Name);
+  Names := TStringList.Create;
+  try
+    Names.Delimiter := ';';
+    Names.StrictDelimiter := True;
+    Names.CaseSensitive := False;
+    Names.DelimitedText := config.DirectPluginNames;
+    I := Names.IndexOf(Canonical);
+    if Direct and (I < 0) then Names.Add(Canonical)
+    else if not Direct and (I >= 0) then Names.Delete(I);
+    config.DirectPluginNames := Names.DelimitedText;
+  finally Names.Free; end;
+  RestartPlugin(Name);
 end;
 
 end.
-

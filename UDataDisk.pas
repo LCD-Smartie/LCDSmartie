@@ -270,11 +270,7 @@ begin
     except
       on E: Exception do
       begin
-        case (config.ExceptionOption) of
-        0: exceptionString := '['+ CleanString(MyKey + ': ' + E.Message) + ']';
-        1: exceptionString := config.ExceptionText;
-        2: exceptionString := ''
-        end;
+        exceptionString := PrintException('['+ CleanString(MyKey + ': ' + E.Message) + ']');
         Line := prefix + exceptionString + postfix;
       end;
     end;

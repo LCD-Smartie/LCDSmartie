@@ -28,8 +28,9 @@ TSenderDataThread = class(TDataThread)
     SenderInfo : TSenderInfo;
     IdTCPClient1: TIdTCPClient;
     cSSL: TIdSSLIOHandlerSocketOpenSSL;
-    RLine: Array[1..4] of string;
+    RLine: TScreenText;
     SkipRefresh: integer;
+    procedure SetReadError(const MessageText: String);
   protected
     function AllowRefresh : boolean; override;
     procedure  DoUpdate; override;
@@ -53,12 +54,8 @@ end;
 
 destructor TSenderDataThread.Destroy;
 begin
-  if SenderInfo.ClientActive then
-  begin
-    SenderInfo.ClientActive := false;
-    IdTCPClient1.Disconnect(true);
-    IdTCPClient1.Destroy;
-  end;
+  SenderInfo.ClientActive := False;
+  FreeAndNil(IdTCPClient1);
   inherited;
 end;
 
@@ -67,15 +64,30 @@ begin
   Result := true;
 end;
 
+procedure TSenderDataThread.SetReadError(const MessageText: String);
+var
+  Row: Integer;
+  ErrorValue: String;
+begin
+  ErrorValue := CacheScreenException('[Sender: ' + MessageText + ']');
+  fDataLock.Enter;
+  try
+    for Row := Low(RLine) to High(RLine) do
+      RLine[Row] := ErrorValue;
+  finally
+    fDataLock.Leave;
+  end;
+end;
+
 procedure TSenderDataThread.DoUpdate;
 var
   Loop: integer;
   s: string;
    // technically we dont support lines greater than 100 but
    // I should make this fit MaxLineLen if there is one
-  BufferArray :TIdBytes;
+  BufferArray, Header: TIdBytes;
+  HeaderRead: Boolean;
   linelen, linenum: integer;
-  exceptionString: string;
 begin
   // make a delay that depends on the refresh interval rather than sleeping in the update thread
   if (SkipRefresh > 0) then
@@ -87,6 +99,7 @@ begin
   begin
     if not SenderInfo.ClientActive then
     begin
+      FreeAndNil(IdTCPClient1);
       IdTCPClient1 := TIdTCPClient.Create(nil);
       if SenderInfo.ClientSSL then
       begin
@@ -98,29 +111,26 @@ begin
       if not (SenderInfo.ClientIP = '') and
         not (SenderInfo.ClientPort = '') then
       begin
-        IdTCPClient1.Host := SenderInfo.ClientIP;
-        IdTCPClient1.Port := strtoint(SenderInfo.ClientPort);
-
-        SenderInfo.ClientActive := true;
         try
+          IdTCPClient1.Host := SenderInfo.ClientIP;
+          IdTCPClient1.Port := StrToInt(SenderInfo.ClientPort);
+          SenderInfo.ClientActive := true;
           IdTCPClient1.Connect;
           IdTCPClient1.ReadTimeout := 1000;
           IdTCPClient1.IOHandler.DefStringEncoding := IndyTextEncoding_ASCII;
           IdTCPClient1.IOHandler.DefAnsiEncoding := IndyTextEncoding_ASCII;
           IdTCPClient1.IOHandler.WriteLn(SenderInfo.Password+#13#10);
+          fDataLock.Enter;
+          try
+            RLine := Default(TScreenText);
+          finally
+            fDataLock.Leave;
+          end;
         except
           on E : Exception do
           begin
-            case (config.ExceptionOption) of
-              0: exceptionString := '[Sender: ' + E.Message + ']';
-              1: exceptionString := config.ExceptionText;
-              2: exceptionString := ''
-            end;
-            RLine[1] := exceptionString;
-            RLine[2] := exceptionString;
-            RLine[3] := exceptionString;
-            RLine[4] := exceptionString;
-            IdTCPClient1.Destroy;
+            SetReadError(E.Message);
+            FreeAndNil(IdTCPClient1);
             SenderInfo.ClientActive := false;
             SkipRefresh := 100;  // don't hammer the server. SkipRefresh x refresh interval
             exit;
@@ -135,45 +145,57 @@ begin
       not (SenderInfo.LastClientPort = SenderInfo.ClientPort) then
     begin
       IdTCPClient1.Disconnect(true);
-      IdTCPClient1.Destroy;
+      FreeAndNil(IdTCPClient1);
       SenderInfo.ClientActive := false; // address change force re-connect
     end;
 
     if SenderInfo.ClientActive then
-     begin
-      if SenderInfo.ClientActive then
+    begin
+      // The protocol sends individual row packets, without a frame row count.
+      // Consume available packets regardless of the sending display's height.
+      for Loop := 1 to MaxLines do
       begin
-        for Loop := 1 to 4 do begin
+        HeaderRead := False;
+        try
+          if (Loop > 1) and IdTCPClient1.IOHandler.InputBufferIsEmpty then Break;
+          SetLength(Header, 0);
+          IdTCPClient1.IOHandler.ReadBytes(Header, 2, False);
+          HeaderRead := True;
+          linenum := Header[0];
+          linelen := Header[1];
+          SetLength(BufferArray, 0);
+          IdTCPClient1.IOHandler.ReadBytes(BufferArray, linelen, False);
+          if (linenum < Low(RLine)) or (linenum > High(RLine)) then Continue;
+          SetLength(s, linelen);
+          if linelen > 0 then Move(BufferArray[0], s[1], linelen);
+          fDataLock.Enter;
           try
-            s := '';
-            BufferArray := TIdBytes.Create;
-            // We have to read byte at at time because readln re-encodes characters
-            linenum := IdTCPClient1.IOHandler.ReadByte;
-            linelen := IdTCPClient1.IOHandler.ReadByte;
-            IdTCPClient1.IOHandler.ReadBytes(BufferArray, linelen, False);
-            s := PAnsiChar(@BufferArray[0]);
-            setlength(s, linelen);
             RLine[linenum] := s;
-          except
-            on E: EIdReadTimeOut do Exit;
-            on E : Exception do
+          finally
+            fDataLock.Leave;
+          end;
+        except
+          on E: EIdReadTimeOut do
+          begin
+            // A timeout after consuming a header would otherwise desynchronise the stream.
+            if HeaderRead then
             begin
-              case (config.ExceptionOption) of
-                0: exceptionString := '[Sender: ' + E.Message + ']';
-                1: exceptionString := config.ExceptionText;
-                2: exceptionString := ''
-              end;
-              RLine[1] := exceptionString;
-              RLine[2] := exceptionString;
-              RLine[3] := exceptionString;
-              RLine[4] := exceptionString;
-              SenderInfo.ClientActive := false;
-              exit;
+              SetReadError(E.Message);
+              SenderInfo.ClientActive := False;
+              FreeAndNil(IdTCPClient1);
             end;
+            Exit;
+          end;
+          on E: Exception do
+          begin
+            SetReadError(E.Message);
+            SenderInfo.ClientActive := False;
+            FreeAndNil(IdTCPClient1);
+            Exit;
           end;
         end;
       end;
-   end;
+    end;
 
   end;
 end;
@@ -181,28 +203,32 @@ end;
 procedure TSenderDataThread.ResolveVariables(var Line : string);
 var
   args: Array [1..maxArgs] of String;
-   prefix, postfix: String;
+  prefix, postfix: String;
   numArgs: Cardinal;
-
+  Row: Integer;
 begin
-  if (pos(SenderKeyPrefix, Line) = 0) then exit;
-
-  while decodeArgs(line, '$Sender', maxArgs, args, prefix, postfix, numargs) do
+  if Pos(SenderKeyPrefix, Line) = 0 then Exit;
+  while DecodeArgs(Line, '$Sender', maxArgs, args, prefix, postfix, numArgs) do
   begin
-    RequiredParameters(numargs, 5, 5); //ipaddr,port,pass,ssl,line
-    SenderInfo.ClientIP := LCDSmartieDisplayForm.Data.change(args[1]);
-    SenderInfo.ClientPort := LCDSmartieDisplayForm.Data.change(args[2]);
-    SenderInfo.Password := LCDSmartieDisplayForm.Data.change(args[3]);
-    SenderInfo.ClientSSL := boolean(strtoint(LCDSmartieDisplayForm.Data.change(args[4])));
-
-  Line := prefix;
-     case (strtoint(LCDSmartieDisplayForm.Data.change(args[5][1]))) of
-            1 : line := line+RLine[1];
-            2 : line := line+RLine[2];
-            3 : line := line+RLine[3];
-            4 : line := line+RLine[4];
-     end;
-     Line := Line + postfix;
+    try
+      RequiredParameters(numArgs, 5, 5);
+      SenderInfo.ClientIP := LCDSmartieDisplayForm.Data.change(args[1]);
+      SenderInfo.ClientPort := LCDSmartieDisplayForm.Data.change(args[2]);
+      SenderInfo.Password := LCDSmartieDisplayForm.Data.change(args[3]);
+      SenderInfo.ClientSSL := Boolean(StrToInt(LCDSmartieDisplayForm.Data.change(args[4])));
+      Row := StrToInt(LCDSmartieDisplayForm.Data.change(args[5]));
+      if (Row < Low(RLine)) or (Row > High(RLine)) then
+        raise ERangeError.Create('Remote line index out of range');
+      fDataLock.Enter;
+      try
+        Line := prefix + RenderCachedScreenValue(RLine[Row]) + postfix;
+      finally
+        fDataLock.Leave;
+      end;
+    except
+      on E: Exception do
+        Line := prefix + PrintException('[Sender: ' + E.Message + ']') + postfix;
+    end;
   end;
 end;
 
