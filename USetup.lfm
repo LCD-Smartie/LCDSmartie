@@ -4,12 +4,12 @@ object SetupForm: TSetupForm
   Top = 95
   Width = 855
   Anchors = []
-  Caption = 'LCD Smartie 5.x Setup - Limbo Dev Edition 121'
+  Caption = 'LCD Smartie Setup'
   ClientHeight = 522
   ClientWidth = 855
   Color = clBtnFace
-  Constraints.MinHeight = 590
-  Constraints.MinWidth = 1040
+  Constraints.MinHeight = 650
+  Constraints.MinWidth = 1240
   DoubleBuffered = True
   Font.CharSet = ANSI_CHARSET
   Font.Color = clBlack
@@ -100,7 +100,7 @@ object SetupForm: TSetupForm
           Hint = 'Allow this screen to appear during automatic screen rotation.'
           ShowHint = True
           ParentShowHint = False
-          Left = 122
+          Left = 112
           Height = 17
           Top = 7
           Width = 90
@@ -112,12 +112,41 @@ object SetupForm: TSetupForm
           ParentFont = False
           TabOrder = 1
         end
+        object ScreenNameLabel: TLabel
+          Left = 8
+          Top = 40
+          Width = 100
+          Height = 17
+          Caption = 'Screen name'
+        end
+        object ScreenNameEdit: TEdit
+          Left = 112
+          Top = 36
+          Width = 190
+          Height = 24
+          MaxLength = 80
+          TextHint = 'Optional name'
+          Hint = 'Name this screen to help identify and filter it. Its number stays the same.'
+          ShowHint = True
+          TabOrder = 9
+        end
+        object ThemeNameEdit: TEdit
+          Left = 176
+          Top = 68
+          Width = 140
+          Height = 24
+          MaxLength = 80
+          TextHint = 'Optional name'
+          Hint = 'The name is shared by every screen belonging to this theme.'
+          ShowHint = True
+          TabOrder = 10
+        end
         object Label18: TLabel
           Left = 8
           Height = 13
-          Top = 87
+          Top = 92
           Width = 45
-          Caption = 'Theme'
+          Caption = 'Belongs to theme:'
           Font.CharSet = ANSI_CHARSET
           Font.Color = clWindowText
           Font.Height = -11
@@ -129,15 +158,16 @@ object SetupForm: TSetupForm
           Hint = 'Choose the theme or group this screen belongs to.'
           ShowHint = True
           ParentShowHint = False
-          Left = 58
+          Left = 112
           Height = 21
-          Top = 83
+          Top = 88
           Width = 48
           Font.CharSet = ANSI_CHARSET
           Font.Color = clWindowText
           Font.Height = -11
           Font.Name = 'Tahoma'
-          MaxValue = 10
+          MaxValue = 99
+          OnChange = ThemeNumberChanged
           MinValue = 1
           ParentFont = False
           TabOrder = 6
@@ -146,30 +176,46 @@ object SetupForm: TSetupForm
         object Label82: TLabel
           Left = 8
           Height = 13
-          Top = 55
+          Top = 60
           Width = 47
           Caption = 'Showing:'
         end
         object Label81: TLabel
-          Left = 69
-          Height = 13
-          Top = 55
-          Width = 153
+          Left = 61
+          Height = 27
+          Top = 60
+          Width = 130
           AutoSize = False
+          WordWrap = True
           Caption = 'All screens'
         end
         object Label83: TLabel
           Left = 8
-          Height = 13
-          Top = 34
-          Width = 218
+          Top = 30
           Caption = 'Right-click screen number to filter'
-          Font.CharSet = ANSI_CHARSET
-          Font.Color = clBlack
-          Font.Height = -11
-          Font.Name = 'Tahoma'
-          Font.Style = [fsItalic]
-          ParentFont = False
+          Visible = False
+        end
+        object ScreenFilterButton: TButton
+          Left = 8
+          Top = 29
+          Width = 108
+          Height = 27
+          Caption = 'Filter screens'
+          Hint = 'Combine screen status, content and theme filters.'
+          ShowHint = True
+          OnClick = ScreenFilterButtonClick
+          TabOrder = 7
+        end
+        object ClearScreenFilterButton: TButton
+          Left = 122
+          Top = 29
+          Width = 62
+          Height = 27
+          Caption = 'Clear'
+          Hint = 'Clear all screen filters.'
+          ShowHint = True
+          OnClick = ClearScreenFilterClick
+          TabOrder = 8
         end
       end
       object PlaybackGroup: TGroupBox
@@ -384,7 +430,7 @@ object SetupForm: TSetupForm
           Font.Color = clWindowText
           Font.Height = -11
           Font.Name = 'Tahoma'
-          OnChange = ScreenSpinEditChange
+          OnChange = ScreenDestinationChanged
           ParentFont = False
           TabOrder = 3
           Value = 1
@@ -418,7 +464,7 @@ object SetupForm: TSetupForm
           Font.Color = clWindowText
           Font.Height = -11
           Font.Name = 'Tahoma'
-          OnChange = ScreenSpinEditChange
+          OnChange = ScreenDestinationChanged
           ParentFont = False
           TabOrder = 4
           Value = 1
@@ -452,10 +498,37 @@ object SetupForm: TSetupForm
           Font.Color = clWindowText
           Font.Height = -11
           Font.Name = 'Tahoma'
-          OnChange = ScreenSpinEditChange
+          OnChange = ScreenDestinationChanged
           ParentFont = False
           TabOrder = 5
           Value = 1
+        end
+        object CopyTargetName: TLabel
+          Left = 164
+          Top = 10
+          Width = 100
+          Height = 18
+          AutoSize = False
+          ShowHint = True
+          Visible = False
+        end
+        object MoveTargetName: TLabel
+          Left = 164
+          Top = 42
+          Width = 100
+          Height = 18
+          AutoSize = False
+          ShowHint = True
+          Visible = False
+        end
+        object SwapTargetName: TLabel
+          Left = 164
+          Top = 74
+          Width = 100
+          Height = 18
+          AutoSize = False
+          ShowHint = True
+          Visible = False
         end
       end
       object LineExchangeGroup: TGroupBox
@@ -1815,71 +1888,39 @@ object SetupForm: TSetupForm
       end
       object GroupBox4: TGroupBox
         Left = 316
-        Top = 250
+        Top = 8
         Width = 260
-        Height = 100
-        Caption = 'Web proxy'
-        ClientWidth = 256
-        ClientHeight = 82
-        ParentBackground = False
+        Height = 120
+        Caption = 'Advanced network settings'
         TabOrder = 4
-        object Label7: TLabel
+        object ProxySummaryLabel: TLabel
           Left = 8
-          Height = 13
-          Top = 9
-          Width = 95
-          Caption = 'Proxy address'
-          Font.CharSet = ANSI_CHARSET
-          Font.Color = clWindowText
-          Font.Height = -11
-          Font.Name = 'Tahoma'
-          ParentColor = False
-          ParentFont = False
-        end
-        object WebProxyServerEdit: TEdit
-          Anchors = [akTop, akLeft, akRight]
-          Left = 105
+          Top = 8
+          Width = 240
           Height = 23
-          Hint = 'Proxy server used for supported internet data sources.'
-          Top = 5
-          Width = 143
-          Font.CharSet = ANSI_CHARSET
-          Font.Color = clWindowText
-          Font.Height = -11
-          Font.Name = 'Tahoma'
-          ParentFont = False
-          ParentShowHint = False
-          ShowHint = True
+          Anchors = [akLeft, akTop, akRight]
+          AutoSize = False
+          Font.Style = [fsBold]
+          Caption = 'Proxy: Direct connection'
+        end
+        object ProxyHelpLabel: TLabel
+          Left = 8
+          Top = 34
+          Width = 240
+          Height = 30
+          Anchors = [akLeft, akTop, akRight]
+          AutoSize = False
+          WordWrap = True
+          Caption = 'Proxy for built-in web requests on networks that require it.'
+        end
+        object AdvancedNetworkButton: TButton
+          Left = 8
+          Top = 68
+          Width = 160
+          Height = 28
+          Caption = 'Web proxy settings...'
+          OnClick = AdvancedNetworkButtonClick
           TabOrder = 0
-        end
-        object Label8: TLabel
-          Left = 8
-          Height = 13
-          Top = 44
-          Width = 95
-          Caption = 'Proxy port'
-          Font.CharSet = ANSI_CHARSET
-          Font.Color = clWindowText
-          Font.Height = -11
-          Font.Name = 'Tahoma'
-          ParentColor = False
-          ParentFont = False
-        end
-        object WebProxyPortEdit: TEdit
-          Left = 105
-          Height = 23
-          Hint = 'Port number of the configured proxy server.'
-          Top = 40
-          Width = 95
-          Font.CharSet = ANSI_CHARSET
-          Font.Color = clWindowText
-          Font.Height = -11
-          Font.Name = 'Tahoma'
-          MaxLength = 5
-          ParentFont = False
-          ParentShowHint = False
-          ShowHint = True
-          TabOrder = 1
         end
       end
       object GroupBox16: TGroupBox
@@ -1955,23 +1996,6 @@ object SetupForm: TSetupForm
           Font.Name = 'Tahoma'
           ParentFont = False
           TabOrder = 3
-        end
-        object ShowLegacyLoaderCheckbox: TCheckBox
-          Left = 8
-          Height = 17
-          Hint = 'Show the legacy 32-bit plugin loader window after restarting Smartie.'
-          Top = 105
-          Width = 240
-          Caption = 'Debug LegacyLoader'
-          Font.CharSet = ANSI_CHARSET
-          Font.Color = clBlack
-          Font.Height = -11
-          Font.Name = 'Tahoma'
-          ParentFont = False
-          ParentShowHint = False
-          ShowHint = True
-          TabOrder = 4
-          Visible = False
         end
       end
     end
@@ -2113,7 +2137,7 @@ object SetupForm: TSetupForm
         object ShutdownHelpLabel: TLabel
           Left = 8
           Top = 4
-          Caption = 'Text and variables sent to the LCD and Remote Display before disconnect.'
+          Caption = 'Final text and variables sent before disconnect.'
           Font.Style = []
           ParentFont = False
         end
@@ -2132,12 +2156,243 @@ object SetupForm: TSetupForm
           TabOrder = 0
         end
       end
+      object ShutdownCommandsGroup: TGroupBox
+        Left = 308
+        Top = 154
+        Width = 268
+        Height = 138
+        Caption = 'LCD shutdown options'
+        ParentBackground = False
+        TabOrder = 3
+        object ShutdownClearCheck: TCheckBox
+          Left = 8
+          Top = 8
+          Caption = 'Clear display before shutdown message'
+          Hint = 'Send spaces across every LCD row, then send the configured shutdown message.'
+          ShowHint = True
+          ParentShowHint = False
+          TabOrder = 0
+        end
+        object ShutdownBacklightCheck: TCheckBox
+          Left = 8
+          Top = 36
+          Caption = 'Turn backlight off before disconnect'
+          Hint = 'Send the backlight off command after the shutdown message, if supported by the display driver.'
+          ShowHint = True
+          ParentShowHint = False
+          TabOrder = 1
+        end
+        object ShutdownCommandsHelp: TLabel
+          Left = 8
+          Top = 64
+          Width = 248
+          Height = 48
+          AutoSize = False
+          WordWrap = True
+          Caption = 'The shutdown message is sent before the connection closes. Backlight control depends on the display driver.'
+        end
+      end
     end
     object TabSheet1: TTabSheet
-      Caption = 'Remote Display'
+      Caption = 'Remote Data'
       ClientHeight = 465
       ClientWidth = 582
       ImageIndex = 4
+      object LocalDirectGroup: TGroupBox
+        Left = 6
+        Top = 8
+        Width = 284
+        Height = 410
+        Caption = 'External Application Control'
+        TabOrder = 0
+        object ExternalTransportPages: TPageControl
+          Align = alClient
+          TabOrder = 0
+          ActivePage = ExternalRegistryPage
+          object ExternalRegistryPage: TTabSheet
+            Caption = 'Registry'
+            ClientWidth = 272
+            ClientHeight = 348
+              object DirectEnableCheck: TCheckBox
+                Left = 8
+                Top = 8
+                Width = 258
+                Height = 22
+                Caption = 'Enable external application control'
+                OnChange = DirectPermissionChange
+                Hint = 'Allow other applications on this PC to supply values and permitted commands.'
+                ShowHint = True
+                TabOrder = 0
+              end
+              object DirectHelpLabel: TLabel
+                Left = 8
+                Top = 35
+                Width = 258
+                Height = 61
+                Anchors = [akTop, akLeft, akRight]
+                AutoSize = False
+                WordWrap = True
+                Caption = 'Other applications can supply text or values for your configured screens. Use $(direct1) to $(direct32) in screen lines or actions.'
+              end
+              object DirectScreenCheck: TCheckBox
+                Left = 8
+                Top = 101
+                Width = 258
+                Height = 22
+                Caption = 'Allow external screen enable/disable'
+                OnChange = DirectPermissionChange
+                Hint = 'Allow external applications to enable or disable individual screens.'
+                ShowHint = True
+                TabOrder = 1
+              end
+              object DirectPersistCheck: TCheckBox
+                Left = 24
+                Top = 128
+                Width = 242
+                Anchors = [akTop, akLeft, akRight]
+                Height = 36
+                AutoSize = False
+                Caption = 'Save remotely enabled/disabled screens permanently'
+                Hint = 'Keep externally changed screen enable states after restart.'
+                ShowHint = True
+                TabOrder = 2
+              end
+              object DirectThemeCheck: TCheckBox
+                Left = 8
+                Top = 173
+                Width = 258
+                Height = 22
+                Caption = 'Allow external theme control'
+                Hint = 'Allow another application to select a theme until released or manually changed.'
+                ShowHint = True
+                TabOrder = 3
+              end
+              object DirectStatusLabel: TLabel
+                Left = 8
+                Top = 208
+                Width = 258
+                Height = 33
+                Anchors = [akTop, akLeft, akRight]
+                AutoSize = False
+                WordWrap = True
+                Caption = 'External control is disabled'
+                Font.Style = [fsBold]
+                ParentFont = False
+              end
+              object DirectGuideButton: TButton
+                Left = 8
+                Top = 247
+                Width = 258
+                Height = 30
+                Anchors = [akTop, akLeft]
+                Caption = 'Open how-to guide'
+                OnClick = DirectGuideButtonClick
+                TabOrder = 4
+              end
+              object DirectDiagnosticsButton: TButton
+                Left = 8
+                Top = 283
+                Width = 258
+                Height = 30
+                Anchors = [akTop, akLeft]
+                Caption = 'External control diagnostics'
+                OnClick = DirectDiagnosticsButtonClick
+                TabOrder = 5
+              end
+          end
+          object ExternalJsonPage: TTabSheet
+            Caption = 'JSON'
+            ClientWidth = 272
+            ClientHeight = 348
+              object JsonEnableCheck: TCheckBox
+                Left = 8
+                Top = 8
+                Width = 258
+                Height = 22
+                Caption = 'Enable JSON application control'
+                OnChange = JsonPermissionChange
+                Hint = 'Allow other applications on this PC to supply values and permitted commands.'
+                ShowHint = True
+                TabOrder = 0
+              end
+              object JsonHelpLabel: TLabel
+                Left = 8
+                Top = 35
+                Width = 258
+                Height = 61
+                Anchors = [akTop, akLeft, akRight]
+                AutoSize = False
+                WordWrap = True
+                Caption = 'Read values from SmartieExternal.json beside LCDSmartie.exe. Uses the same $(direct1) to $(direct32) screen commands.'
+              end
+              object JsonScreenCheck: TCheckBox
+                Left = 8
+                Top = 101
+                Width = 258
+                Height = 22
+                Caption = 'Allow external screen enable/disable'
+                OnChange = JsonPermissionChange
+                Hint = 'Allow external applications to enable or disable individual screens.'
+                ShowHint = True
+                TabOrder = 1
+              end
+              object JsonPersistCheck: TCheckBox
+                Left = 24
+                Top = 128
+                Width = 242
+                Anchors = [akTop, akLeft, akRight]
+                Height = 36
+                AutoSize = False
+                Caption = 'Save remotely enabled/disabled screens permanently'
+                Hint = 'Keep externally changed screen enable states after restart.'
+                ShowHint = True
+                TabOrder = 2
+              end
+              object JsonThemeCheck: TCheckBox
+                Left = 8
+                Top = 173
+                Width = 258
+                Height = 22
+                Caption = 'Allow external theme control'
+                Hint = 'Allow another application to select a theme until released or manually changed.'
+                ShowHint = True
+                TabOrder = 3
+              end
+              object JsonStatusLabel: TLabel
+                Left = 8
+                Top = 208
+                Width = 258
+                Height = 33
+                Anchors = [akTop, akLeft, akRight]
+                AutoSize = False
+                WordWrap = True
+                Caption = 'JSON control is disabled'
+                Font.Style = [fsBold]
+                ParentFont = False
+              end
+              object JsonGuideButton: TButton
+                Left = 8
+                Top = 247
+                Width = 258
+                Height = 30
+                Anchors = [akTop, akLeft]
+                Caption = 'Open how-to guide'
+                OnClick = JsonGuideButtonClick
+                TabOrder = 4
+              end
+              object JsonDiagnosticsButton: TButton
+                Left = 8
+                Top = 283
+                Width = 258
+                Height = 30
+                Anchors = [akTop, akLeft]
+                Caption = 'External control diagnostics'
+                OnClick = JsonDiagnosticsButtonClick
+                TabOrder = 5
+              end
+          end
+        end
+      end
       object RemoteListenerGroup: TGroupBox
         Left = 6
         Top = 8
@@ -2606,6 +2861,11 @@ object SetupForm: TSetupForm
         ParentColor = False
       end
     end
+    object ToolsTabSheet: TTabSheet
+      Caption = 'Tools'
+      ClientHeight = 465
+      ClientWidth = 582
+    end
     object InfoTabSheet: TTabSheet
       Caption = 'Info'
       ClientHeight = 465
@@ -2711,6 +2971,55 @@ object SetupForm: TSetupForm
           Width = 196
           Caption = 'WindowsVersionLabel'
           ParentColor = False
+        end
+      end
+      object InfoCreditsGroup: TGroupBox
+        Left = 360
+        Top = 258
+        Width = 216
+        Height = 180
+        Caption = 'Credits'
+        ClientWidth = 212
+        ClientHeight = 162
+        ParentBackground = False
+        TabOrder = 2
+        object InfoCreditsLogo: TImage
+          Cursor = crHandPoint
+          Hint = 'Click to open the full LCD Smartie credits'
+          ParentShowHint = False
+          ShowHint = True
+          OnClick = InfoCreditsLogoClick
+          Left = 8
+          Height = 105
+          Top = 4
+          Width = 196
+          Anchors = [akTop, akLeft, akRight]
+          Center = True
+          Proportional = True
+          Stretch = True
+        end
+        object InfoCreditsVersion: TLabel
+          Left = 8
+          Height = 20
+          Top = 110
+          Width = 196
+          Alignment = taCenter
+          Anchors = [akTop, akLeft, akRight]
+          AutoSize = False
+          Caption = 'v. 0.0.0.0'
+          Font.Height = -13
+          Font.Style = [fsBold]
+          ParentFont = False
+        end
+        object InfoCreditsAuthor: TLabel
+          Left = 8
+          Height = 20
+          Top = 133
+          Width = 196
+          Alignment = taCenter
+          Anchors = [akTop, akLeft, akRight]
+          AutoSize = False
+          Caption = 'Originally created by BasieP'
         end
       end
     end
@@ -3652,6 +3961,10 @@ object SetupForm: TSetupForm
           '$Div(num,num)'
           '$ActionEnabled(Action Index)'
           '$ActiveScreen'
+          'External value $(direct1) (1-32)'
+          'External action trigger $(directact)'
+          'External screen status $(directscr)'
+          'External theme $(directtheme)'
         )
         ItemHeight = 13
         ParentFont = False
@@ -4243,7 +4556,7 @@ object SetupForm: TSetupForm
     Left = 269
     Height = 30
     Top = 491
-    Width = 75
+    Width = 110
     Anchors = [akLeft, akBottom]
     BorderSpacing.Left = 4
     OnClick = BacklightBitBtnClick
@@ -4413,6 +4726,14 @@ object SetupForm: TSetupForm
   object ScreenSpinEditPopupMenu: TPopupMenu
     Left = 736
     Top = 80
+    object ScreenFilterMenuItem: TMenuItem
+      Caption = 'Filter screens...'
+      OnClick = ScreenFilterButtonClick
+    end
+    object ClearScreenFilterMenuItem: TMenuItem
+      Caption = 'Clear all filters'
+      OnClick = ClearScreenFilterClick
+    end
     object HideScreenNoTextMenuItem: TMenuItem
       AutoCheck = True
       Caption = 'Hide screens with no text'

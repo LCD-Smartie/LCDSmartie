@@ -15,6 +15,7 @@ type
   end;
   TSupportFiles = array of TSupportFile;
 
+function FileVersion(const Path: String): String;
 function ScanPluginSupport(const Root: String): TSupportFiles;
 procedure ApplySupportProbe(var Files: TSupportFiles; const Root: String;
   Target32Bit: Boolean; const Probe: TPluginSupportProbe);

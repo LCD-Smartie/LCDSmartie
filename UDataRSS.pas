@@ -60,80 +60,47 @@ end;
 procedure TRSSDataThread.ResolveVariables(var Line : string);
 var
   args: Array [1..maxArgs] of String;
-  prefix, postfix: String;
-  numArgs: Cardinal;
-  RSSFeedIndex: Cardinal;
-  found: Boolean;
-  ItemIndex : Cardinal;
+  prefix, postfix, FeedType, FeedUrl: String;
+  numArgs, RSSFeedIndex: Cardinal;
+  ItemIndex: Integer;
 begin
   // $Rss(URL, TYPE [, NUM [, FREQ]])
-  //   TYPE is t=title, d=desc, b=both
-  //   NUM is 1 for item 1, etc. 0 means all (default). [when TYPR is b, then 0 is used]
-  //   FREQ is the number of hours that must past before checking stream again.
-  while decodeArgs(line, '$Rss', maxArgs, args, prefix, postfix, numargs)
-    do
+  while DecodeArgs(Line, '$Rss', MaxArgs, args, prefix, postfix, numArgs) do
   begin
-    RequiredParameters(numargs, 2, 4);
-    if (numargs < 3) then
-    begin
-      args[3] := '0';
-    end;
-
-    // locate entry
-    RSSFeedIndex := 0;
-    found := false;
-    fDataLock.Enter();
     try
-      while (RSSFeedIndex < RSSEntries) and (not found) do
-      begin
-        if (RSS[RSSFeedIndex].url = LCDSmartieDisplayForm.Data.change(args[1])) then found := true
-        else Inc(RSSFeedIndex);
-      end;
-
+      RequiredParameters(numArgs, 2, 4);
+      FeedType := LCDSmartieDisplayForm.Data.change(args[2]);
+      if FeedType = '' then raise Exception.Create('Missing feed type');
+      FeedUrl := LCDSmartieDisplayForm.Data.change(args[1]);
+      ItemIndex := 0;
+      if numArgs >= 3 then ItemIndex := StrToInt(LCDSmartieDisplayForm.Data.change(args[3]));
+      RSSFeedIndex := 0;
+      // All nested expressions have finished before acquiring the RSS lock.
+      fDataLock.Enter;
       try
-        if found and (RSS[RSSFeedIndex].ErrorText <> '') then
-          line := prefix + PrintException(RSS[RSSFeedIndex].ErrorText) + postfix
-        else if (found) and (RSS[RSSFeedIndex].items > 0)
-          and (Cardinal(StrToInt(LCDSmartieDisplayForm.Data.change(args[3]))) <= RSS[RSSFeedIndex].items) then
-        begin
-
-          ItemIndex := StrToInt(LCDSmartieDisplayForm.Data.change(args[3]));
-          case (LCDSmartieDisplayForm.Data.change(args[2])[1]) of
-            't' : line := prefix + RSS[RSSFeedIndex].title[ItemIndex] + postfix;  // title
-            'd' : line := prefix + RSS[RSSFeedIndex].desc[ItemIndex] + postfix; // description
-            'b' : begin
-              if (ItemIndex > 0) then  // both
-                line := prefix + RSS[RSSFeedIndex].title[ItemIndex] + ':' +
-                        RSS[RSSFeedIndex].desc[ItemIndex] + postfix
-              else
-                line := prefix + RSS[RSSFeedIndex].whole + postfix;
-            end;
-            else line := prefix + PrintException('[Error: Rss: bad arg #2]') + postfix;
-          end; // case
-
-        end
+        while (RSSFeedIndex < RSSEntries) and (RSS[RSSFeedIndex].url <> FeedUrl) do
+          Inc(RSSFeedIndex);
+        if RSSFeedIndex >= RSSEntries then
+          Line := prefix + PrintException('[Rss: Waiting for data]') + postfix
+        else if RSS[RSSFeedIndex].ErrorText <> '' then
+          Line := prefix + PrintException(RSS[RSSFeedIndex].ErrorText) + postfix
+        else if (RSS[RSSFeedIndex].items = 0) or (ItemIndex < 0) or
+                (Cardinal(ItemIndex) > RSS[RSSFeedIndex].items) then
+          Line := prefix + PrintException('[Rss: No Data]') + postfix
         else
-        begin
-          if (found) then
-          begin
-
-            line := prefix + PrintException('[Rss: No Data]') + postfix;
-
-          end
-          else
-          begin
-
-            // Nothing known yet - waiting for data thread...
-            line := prefix + PrintException('[Rss: Waiting for data]') + postfix;
-
+          case FeedType[1] of
+            't': Line := prefix + RSS[RSSFeedIndex].title[ItemIndex] + postfix;
+            'd': Line := prefix + RSS[RSSFeedIndex].desc[ItemIndex] + postfix;
+            'b': if ItemIndex > 0 then
+                   Line := prefix + RSS[RSSFeedIndex].title[ItemIndex] + ':' + RSS[RSSFeedIndex].desc[ItemIndex] + postfix
+                 else Line := prefix + RSS[RSSFeedIndex].whole + postfix;
+            else Line := prefix + PrintException('[Error: Rss: bad arg #2]') + postfix;
           end;
-        end;
-      except
-        on E: Exception do line := prefix + PrintException('[Rss: '
-          + CleanString(E.Message) + ']') + postfix;
+      finally
+        fDataLock.Leave;
       end;
-    finally
-      fDataLock.Leave();
+    except
+      on E: Exception do Line := prefix + PrintException('[Rss: ' + CleanString(E.Message) + ']') + postfix;
     end;
   end;
 end;
@@ -258,7 +225,7 @@ end;
 procedure TRSSDataThread.DoUpdate;
 var
   ScreenCount,LineCount : integer;
-  screenline : string;
+  screenline, FeedUrl : string;
   MyRSSCount: Integer;
   args: Array [1..maxArgs] of String;
   prefix: String;
@@ -284,10 +251,11 @@ begin
           screenline := prefix + postfix;
           Continue;
         end;
+        FeedUrl := LCDSmartieDisplayForm.Data.change(args[1]);
         // check if we have already seen this url:
         iFound := -1;
         for RSSLoop := 0 to MyRSSCount-1 do
-          if (RSS[RSSLoop].url = LCDSmartieDisplayForm.Data.change(args[1])) then iFound := RSSLoop;
+          if (RSS[RSSLoop].url = FeedUrl) then iFound := RSSLoop;
 
         iMaxFreq := 0;
         if (numargs >= 4) then
@@ -307,9 +275,9 @@ begin
             if (MyRSSCount + 1 >= Length(RSS)) then
               SetLength(RSS, MyRSSCount + 10);
 
-            if (RSS[MyRSSCount].url <> LCDSmartieDisplayForm.Data.change(args[1])) then
+            if (RSS[MyRSSCount].url <> FeedUrl) then
             begin
-              RSS[MyRSSCount].url := LCDSmartieDisplayForm.Data.change(args[1]);
+              RSS[MyRSSCount].url := FeedUrl;
               RSS[MyRSSCount].ErrorText := '';
               RSS[MyRSSCount].whole := '';
               RSS[MyRSSCount].items := 0;

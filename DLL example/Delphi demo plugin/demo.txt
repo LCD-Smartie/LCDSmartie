@@ -9,4 +9,5 @@ Add: $dll(demo,2,12.5,7.5)
 Heart: $dll(demo,3,,)
 Counter: $dll(demo,4,,)
 Runtime: $dll(demo,20,,)
+Settings value: $dll(demo,7,,)
 [[END]]

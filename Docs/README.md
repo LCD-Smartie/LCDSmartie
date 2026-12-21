@@ -1,25 +1,24 @@
 # LCD Smartie documentation
 
-This index brings together project documentation and development reference material. The development documents will be reviewed and refined as the new version approaches release.
+Development version **5.7.4.198**.
 
-## Build and development
+## Users
 
-- [Build instructions](BUILDING.txt)
-- [Development overview (working notes)](Development/Development%20Overview.md)
+- [Development changes, migration and compatibility](Development%20Changes.md)
+- [External application control (Registry and JSON)](Smartie%20Direct.md) — supply local values and remotely manage screens and themes.
+- [Registry test script](SmartieDirect.ps1) and [JSON input example](SmartieExternal.example.json).
+- [Remote display sharing](Remote%20Display%20Sharing.md) — pair two instances to mirror display characters, glyphs and backlight.
+- [2x artwork and skin compatibility](2x%20Skin%20Artwork.md)
 - [Previous official version history](VersionChanges.md)
 
-## Plugins
+## Developers
 
+- [Build instructions and required components](BUILDING.txt)
 - [V1 plugin requirements and API](PLUGIN-API.md)
-- [V2 plugin API and capability history](PLUGIN-V2.md)
+- [V2 plugin API and optional settings](PLUGIN-V2.md)
 - [Language-specific projects and help](../DLL%20example/README.md)
 - [Dedicated V2 examples](../DLL%20example/Plugin%20V2%20examples/README.md)
 
-## Skins
-
-- [2x artwork and compatibility](2x%20Skin%20Artwork.md)
-- [Skin creator implementation prompt (working specification)](Development/Skin%20Creator%20-%20Master%20AI%20Prompt.txt)
-
 ## Historical screenshots
 
-The [main window](main_interface_5.6.png) and [Setup](config_interface_5.6.png) images show the previous 5.6 release.
+The [main window](main_interface_5.6.png) and [Setup](config_interface_5.6.png) images show the 5.6 release.

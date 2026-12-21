@@ -4,6 +4,8 @@ unit UPluginCatalog;
 
 interface
 
+uses UPluginDescription;
+
 type
   TPluginFileKind = (pfFunctional, pfSupport, pfUnknown);
   TPluginProtocol = (ppUnknown, ppV1, ppV2);
@@ -13,6 +15,9 @@ type
   end;
   TPluginCatalogEntry = class
     Info: TPluginFileInfo;
+    Functions: TPluginFunctionDescriptions;
+    Examples: array of String;
+    QuickExamplesLoaded: Boolean;
   end;
 
 function InspectPluginFile(const Path: String): TPluginFileInfo;
@@ -178,10 +183,10 @@ end;
 
 function TPluginFileReader.HasNativeFunctions: Boolean;
 var ExportOffset, NamesOffset, NameOffset: QWord; Count, I, NameRVA: DWORD;
-    Name, Base: String; J: Integer; HasDescriptor: Boolean;
+    Name, Base: String; J: Integer; HasDescriptor, HasSettings, HasConfigure: Boolean;
 begin
   Result := False;
-  HasDescriptor := False;
+  HasDescriptor := False; HasSettings := False; HasConfigure := False;
   if FExportRVA = 0 then Exit;
   if FExportSize < 40 then raise Exception.Create('Truncated export directory');
   ExportOffset := RVAOffset(FExportRVA, 40);
@@ -200,6 +205,18 @@ begin
       if Result then Break;
       Continue;
     end;
+    if (Name = 'SmartieSettings') or (Name = '_SmartieSettings@0') then
+    begin
+      HasSettings := True;
+      if Result and HasConfigure then Break;
+      Continue;
+    end;
+    if (Name = 'SmartieConfigure') or (Name = '_SmartieConfigure@4') then
+    begin
+      HasConfigure := True;
+      if Result and HasSettings then Break;
+      Continue;
+    end;
     if (Pos('function', Name) <> 1) and (Pos('_function', Name) <> 1) then Continue;
     // Match the exact symbol spellings used by PluginHost and direct mode.
     for J := 1 to 20 do
@@ -208,10 +225,10 @@ begin
       if (Name = Base) or (Name = '_' + Base + '@8') then
       begin Result := True; Break; end;
     end;
-    if Result and (HasDescriptor or FInspectRuntime) then Break;
+    if Result and (HasDescriptor or (HasSettings and HasConfigure) or FInspectRuntime) then Break;
   end;
   if Result then
-    if HasDescriptor then FProtocol := ppV2 else FProtocol := ppV1;
+    if HasDescriptor or (HasSettings and HasConfigure) then FProtocol := ppV2 else FProtocol := ppV1;
 end;
 
 function SimpleIndexSize(Count: DWORD): Integer;
@@ -237,7 +254,7 @@ var CLR, Metadata, MetaEnd, Cursor, Header, Strings, StringsEnd, Tables,
     Result := ReadName(Strings + Index, StringsEnd);
   end;
 
-  function IsDescriptionSignature(Index: DWORD): Boolean;
+  function IsDescriptionSignature(Index: DWORD; ParameterCount: Byte): Boolean;
   var Offset, Count: QWord; First: Byte;
   begin
     Result := False;
@@ -261,18 +278,20 @@ var CLR, Metadata, MetaEnd, Cursor, Header, Strings, StringsEnd, Tables,
       Inc(Offset, 3);
     end
     else Exit;
-    if (Count < 3) or (Offset + Count > BlobEnd) then Exit;
-    // Default, non-generic calling convention; zero parameters; String result.
-    Result := (ByteAt(Offset) and $1F = 0) and (ByteAt(Offset + 1) = 0) and
+    if (Count < 3 + ParameterCount) or (Offset + Count > BlobEnd) then Exit;
+    // Default non-generic calling convention, String result; configure takes one String.
+    Result := (ByteAt(Offset) and $1F = 0) and (ByteAt(Offset + 1) = ParameterCount) and
       (ByteAt(Offset + 2) = $0E);
+    if Result and (ParameterCount = 1) then Result := ByteAt(Offset + 3) = $0E;
   end;
 
   function InspectManagedProtocol(TypeRow: QWord): TPluginProtocol;
   var TypeOffset, FirstMethod, LastMethod, MethodRow, MethodIndex, MethodOffset,
       Parent, ParentRow, RefOffset, MethodListOffset: QWord;
-      Depth: Integer; MethodFlags: Word;
+      Depth: Integer; MethodFlags: Word; MethodName: String; HasSettings, HasConfigure: Boolean;
   begin
     Result := ppUnknown;
+    HasSettings := False; HasConfigure := False;
     if (BlobStart = 0) or (MethodStart > TablesEnd) then Exit;
     MethodListOffset := 4 + 2 * StringSize + ExtendsSize + FieldsSize;
     for Depth := 1 to 64 do
@@ -296,10 +315,17 @@ var CLR, Metadata, MetaEnd, Cursor, Header, Strings, StringsEnd, Tables,
         if (MethodIndex = 0) or (MethodIndex > Rows[6]) then Exit;
         MethodOffset := MethodStart + (MethodIndex - 1) * MethodSize;
         MethodFlags := WordAt(MethodOffset + 6);
-        if (MethodFlags and 7 = 6) and
-          (HeapName(ReadIndex(MethodOffset + 8, StringSize)) = 'SmartieDescribe') and
-          IsDescriptionSignature(ReadIndex(MethodOffset + 8 + StringSize, BlobSize)) then
-          Exit(ppV2);
+        if MethodFlags and 7 = 6 then
+        begin
+          MethodName := HeapName(ReadIndex(MethodOffset + 8, StringSize));
+          if (MethodName = 'SmartieDescribe') and
+            IsDescriptionSignature(ReadIndex(MethodOffset + 8 + StringSize, BlobSize), 0) then Exit(ppV2);
+          if (MethodName = 'SmartieSettings') and
+            IsDescriptionSignature(ReadIndex(MethodOffset + 8 + StringSize, BlobSize), 0) then HasSettings := True;
+          if (MethodName = 'SmartieConfigure') and
+            IsDescriptionSignature(ReadIndex(MethodOffset + 8 + StringSize, BlobSize), 1) then HasConfigure := True;
+          if HasSettings and HasConfigure then Exit(ppV2);
+        end;
         Inc(MethodRow);
       end;
       // Inspect a local base type too. An external base may provide an inherited

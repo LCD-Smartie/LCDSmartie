@@ -17,8 +17,9 @@ V1 means the original numbered-function interface. V2 adds optional capabilities
 | IDisposable.Dispose / C++/CLI destructor | V1, managed | Optional resource cleanup. |
 | External DLL-name.txt help file | V1 | Optional. |
 | SmartieDescribe | V2 | **Optional capability**; adds the guided function and parameter editor in build 118+. |
+| SmartieSettings and SmartieConfigure | V2 | **Optional pair**; declares and applies per-INI plugin settings in build 124+. |
 
-A native V1-only plugin omits SmartieDescribe and its export. A managed V1-only plugin omits the method. All other optional features can be adopted independently.
+A native V1-only plugin omits SmartieDescribe and its export. A managed V1-only plugin omits the method. A V1-only plugin also omits SmartieSettings and SmartieConfigure. V2 settings can be adopted independently of SmartieDescribe. See the [settings contract](PLUGIN-V2.md#7-persistent-plugin-settings-build-124).
 
 ### Minimal V1-only plugin
 
@@ -87,4 +88,4 @@ See each language project for build and deployment instructions.
 
 ## Optional structured descriptions
 
-Limbo Dev Edition 118 introduces SmartieDescribe. Build 120 also supports optional named function aliases through SmartieDescribe. See [Plugin API V2](PLUGIN-V2.md) for the complete contract and examples.
+LCD Smartie 5.7.4.198 supports optional SmartieDescribe metadata, including named function aliases. See [Plugin API V2](PLUGIN-V2.md) for the complete contract and examples.

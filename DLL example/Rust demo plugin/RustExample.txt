@@ -9,4 +9,5 @@ Add: $dll(RustExample,2,12.5,7.5)
 Heart: $dll(RustExample,3,,)
 Counter: $dll(RustExample,4,,)
 Runtime: $dll(RustExample,20,,)
+Settings value: $dll(RustExample,7,,)
 [[END]]

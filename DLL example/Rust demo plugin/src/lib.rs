@@ -20,10 +20,11 @@
 //
 use std::cell::RefCell;
 use std::ffi::{c_char, CStr, CString};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicBool, Ordering};
 
 thread_local! { static REPLY: RefCell<CString> = RefCell::new(CString::default()); }
 static CALLS: AtomicU32 = AtomicU32::new(0);
+static UPPER: AtomicBool = AtomicBool::new(false);
 fn answer(s: String) -> *const c_char {
     REPLY.with(|r| {
         *r.borrow_mut() = CString::new(s).unwrap_or_default();
@@ -38,7 +39,7 @@ unsafe fn text(p: *const c_char) -> String {
 // byte string held in durable storage and never free host-owned inputs.
 // The reply storage in this example is reused only after the host copies it.
 // [V1 OPTIONAL] SmartieInit - called once after the native plugin loads.
-#[no_mangle] pub extern "system" fn SmartieInit() { CALLS.store(0, Ordering::Relaxed); }
+#[no_mangle] pub extern "system" fn SmartieInit() { CALLS.store(0, Ordering::Relaxed); UPPER.store(false, Ordering::Relaxed); }
 // [V1 OPTIONAL] SmartieFini - release resources owned by the plugin.
 #[no_mangle] pub extern "system" fn SmartieFini() { REPLY.with(|r| *r.borrow_mut() = CString::default()); }
 // [V1 OPTIONAL] GetMinRefreshInterval - milliseconds; default 300 if omitted.
@@ -81,7 +82,7 @@ unsafe fn text(p: *const c_char) -> String {
 }
 // [V1 OPTIONAL] SmartieDemo - help and ready-to-insert $dll commands.
 #[no_mangle] pub extern "system" fn SmartieDemo() -> *const c_char {
-    answer("$dll(RustExample,1,Hello,LCD)\n$dll(RustExample,2,12.5,7.5)\n$dll(RustExample,3,,)\n$dll(RustExample,4,,)\n$dll(RustExample,20,,)".into())
+    answer("$dll(RustExample,1,Hello,LCD)\n$dll(RustExample,2,12.5,7.5)\n$dll(RustExample,3,,)\n$dll(RustExample,4,,)\n$dll(RustExample,7,,)\n$dll(RustExample,20,,)".into())
 }
 
 // ================================================================
@@ -119,6 +120,65 @@ unsafe fn text(p: *const c_char) -> String {
 {"id":2,"alias":"add","name":"Add numbers","description":"Add two decimal numbers using a dot as decimal separator.","parameters":[{"name":"First number","type":"number","description":"First operand.","default":"12.5","required":true},{"name":"Second number","type":"number","description":"Second operand.","default":"7.5","required":true}]},
 {"id":3,"alias":"heart","name":"Heart character","description":"Return an inline LCD custom-character definition and display it.","parameters":[]},
 {"id":4,"alias":"counter","name":"Counter","description":"Return the number of times this function has been called since initialization.","parameters":[]},
+{"id":7,"alias":"setting_value","name":"Settings value","description":"Display the currently applied plugin settings without revealing passwords.","parameters":[]},
 {"id":20,"alias":"runtime","name":"Runtime","description":"Return the language or managed runtime version.","parameters":[]}
 ]}"#.into())
+}
+
+// ================================================================
+// V2 OPTIONAL CAPABILITY - USER CONFIGURATION SETTINGS
+// ================================================================
+// [V2 OPTIONAL] SmartieSettings returns a schema; SmartieConfigure applies values.
+// SETTINGS WINDOW REFERENCE (LCD Smartie generates the controls)
+//
+//   Example mode *                <- name + required
+//   [ normal                  v ] <- type=choice, choices, default
+//   Choose the output mode.       <- description
+//
+// The invisible stable key "mode" is returned to SmartieConfigure:
+//   {"mode":"normal"}
+// Use text/integer/number for edit boxes, choice for a list,
+// boolean for a checkbox, password for masked entry and file for Browse.
+// An optional parameter may publish default_setting:"mode" in SmartieDescribe
+// if a blank argument uses the configured mode. The plugin resolves the
+// empty argument and validates explicit overrides. See the V2 showcase function8.
+// Settings are generated, saved and restored by the host; the DLL owns its values.
+// Implement BOTH methods/exports to enable the Settings button. Neither is required
+// for a V1 plugin or a V2 plugin using only descriptions and aliases.
+// JSON schema: api=2, settings array; each field has a unique key, name, type,
+// description, default (string), optional choices (string array) and required flag.
+// Smartie supplies a JSON object mapping keys to strings, after initialization
+// and again following a settings change or worker reload. Return an empty string
+// on success or a short diagnostic on rejection. Validate all values before
+// changing state. Never return credentials in diagnostics or callable results.
+// Settings belong to the active Smartie INI. They are restored by Smartie itself.
+// This small example uses one closed choice, normal or upper.
+// Use $dll(RustExample,7,,) or $dll(RustExample,setting_value,,) to check the applied settings.
+// The numbered function is still an optional ordinary V1 function.
+// ================================================================
+// [V1 CALLABLE] Function 7 reads the active setting.
+#[no_mangle] pub extern "system" fn function7(_: *const c_char, _: *const c_char) -> *const c_char {
+    answer(if UPPER.load(Ordering::Relaxed) { "upper" } else { "normal" }.into())
+}
+#[no_mangle] pub extern "system" fn SmartieSettings() -> *const c_char {
+    answer(r#"{"api":2,"settings":[{"key":"mode","name":"Example mode","type":"choice","description":"Choose the mode returned by function7.","default":"normal","choices":["normal","upper"],"required":true}]}"#.into())
+}
+#[no_mangle] pub unsafe extern "system" fn SmartieConfigure(json: *const c_char) -> *const c_char {
+    // Closed enumeration example. Preserve quoted values while ignoring JSON
+    // whitespace around tokens. Use a JSON parser for more complex schemas.
+    let input = text(json);
+    if input.len() > 128 { return answer("Invalid settings.".into()); }
+    let mut quoted = false;
+    let mut compact = String::new();
+    for ch in input.chars() {
+        if !quoted && matches!(ch, ' ' | '\t' | '\r' | '\n') { continue; }
+        if ch == '"' { quoted = !quoted; }
+        compact.push(ch);
+    }
+    match compact.as_str() {
+        r#"{"mode":"normal"}"# => UPPER.store(false, Ordering::Relaxed),
+        r#"{"mode":"upper"}"# => UPPER.store(true, Ordering::Relaxed),
+        _ => return answer("Choose normal or upper.".into()),
+    }
+    answer(String::new())
 }

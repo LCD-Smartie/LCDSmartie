@@ -1,12 +1,12 @@
 # LCD Smartie Plugin API V2
 
-**Current capabilities: structured function and parameter descriptions (build 118), API filters (build 119), and optional named function calls (build 120).**
+**Supported in LCD Smartie 5.7.4.198. Current capabilities: structured function and parameter descriptions (build 118), API filters (build 119), optional named function calls (build 120), persistent per-INI plugin settings (build 124), and linked default settings with a single command builder (build 130).**
 
 ## What this feature does
 
 A plugin can tell LCD Smartie what its functions do, what each argument means and which values are appropriate. The Plugins tab displays a function selector, a short description and up to two parameter fields. For example, a weather plugin could describe a city name and a temperature unit. The user can choose the desired unit and insert the generated command directly into a screen or action.
 
-The existing Insert button is used in the normal way. The existing usage examples are still accessible. Plugins with no structured information continue to show their traditional help and behave as before.
+The Command to insert field shows the exact command that the Insert button will use. Selecting a single-call example for a described function loads its function and arguments into the guided editor. Changing any argument then changes the same command. Compound examples, commands for other plugins and examples that cannot fit the described arguments open the exact command as editable text. Edit function returns to the guided editor. The existing usage examples are still accessible. Plugins with no structured information continue to show their traditional help and behave as before.
 
 The original plugin functions are the execution interface. Structured descriptions are optional information alongside those functions. A plugin that implements the new method can still be distributed to users of older LCD Smartie releases.
 
@@ -126,12 +126,28 @@ A partial description can cover only selected functions. Smartie checks the IDs 
 | name | String | Optional, recommended | Friendly argument label; falls back to Parameter N. |
 | type | String | Optional, recommended | text, number, integer, boolean or choice; falls back to text. |
 | description | String | Optional, recommended | Explanation in the parameter's tooltip. |
-| default | String | Optional | Initial value in the editor; defaults to empty. |
+| default | String | Optional | Suggested initial argument in the editor; defaults to empty. |
+| default_setting | String | Optional (build 130+) | Stable key of a setting that supplies the value when this optional argument is blank. |
 | required | Boolean | Optional | A true value adds an asterisk and reminder for an empty field. |
 | unit | String | Optional | Display unit beside the parameter name, such as seconds or MB. |
 | choices | Array of strings | Optional; recommended for choice type | Predefined strings for the editable selection list. |
 
 All default and choice values are strings, even for numeric or boolean arguments. The actual plugin ABI continues to pass exactly two strings. An unused parameter is passed as an empty string. A default is an editor convenience; a hand-written command can supply different values or empty strings.
+
+
+### Link an optional argument to a saved setting (build 130+)
+
+Describe the relationship using the optional default_setting field in SmartieDescribe. For example, a plugin may declare a setting named mode with legal values normal and upper.
+
+~~~json
+{"name":"Mode","type":"choice","default":"","default_setting":"mode","choices":["normal","upper"]}
+~~~
+
+The linked key must match a field from SmartieSettings and use its stable key grammar. The parameter must be optional. Leave the suggested default empty to follow the saved setting. Smartie displays the currently applied default for a blank argument, or indicates an explicit override when the user enters one. Password defaults are displayed as protected.
+
+The host still passes the original two strings. An empty or whitespace-only linked argument is passed as entered; the plugin must resolve it to its configured value. An explicit argument must be validated and used for that call without mutating plugin settings. Older Smartie versions ignore the new metadata field and still execute the same function. The native and managed V2 showcases demonstrate this with function8 (effective_mode).
+
+An ordinary default field without default_setting is a suggested literal input, not a link to configuration. Smartie does not infer a relationship between unrelated fields with similar labels.
 
 ### Parameter types
 
@@ -141,7 +157,7 @@ All default and choice values are strings, even for numeric or boolean arguments
 - boolean — the editable list offers true and false.
 - choice — the editable list offers the strings the plugin publishes, such as upper and lower.
 
-Numeric and integer types identify expected input in the editor. Boolean and choice types provide selection lists, and the fields remain editable so users can supply LCD Smartie expressions. The plugin must validate the evaluated strings and enforce its own accepted ranges, formats and permitted values. The required flag is a reminder, so a valid empty value or expression can still be deliberately inserted.
+Numeric and integer types identify expected input in the editor. Boolean and choice types provide selection lists, and the fields remain editable so users can supply LCD Smartie expressions. The plugin must validate the evaluated strings and enforce its own accepted ranges, formats and permitted values. A required argument must be filled in for guided insertion. A hand-written command retains the original two-string ABI, so validate all arguments in the plugin.
 
 For example, the V2 showcase uses an integer parameter called Repetitions with unit "times." The function checks that its value is between 1 and 8.
 
@@ -207,8 +223,8 @@ V1 and earlier V2 plugins can omit the alias field. Their numbered commands, des
 
 Every detected plugin in the list displays its API classification beside its filename:
 
-- **V1** — the original plugin API; no compatible SmartieDescribe entry point was detected.
-- **V2** — a compatible SmartieDescribe export or managed method was detected. V2 plugins retain the V1 numbered-function calling contract.
+- **V1** — the original plugin API; no compatible V2 entry point was detected.
+- **V2** — a compatible SmartieDescribe method or the SmartieSettings and SmartieConfigure pair was detected. V2 plugins retain the V1 numbered-function calling contract.
 - **?** — API classification is uncertain, for example when a managed method may be inherited from an external assembly.
 
 Both V1 and V2 checkboxes beside Search are initially enabled. Clear V1 to see V2-capable plugins, or clear V2 to see V1-only plugins. Search applies together with these filters. Unclassified files are visible when both are enabled. Supporting libraries remain governed by the existing Show supporting libraries option.
@@ -234,7 +250,7 @@ The existing $dll grammar uses commas outside parentheses as separators. For a l
 - Invalid JSON, an unknown API version, empty descriptions, or failure of the optional metadata request falls back to the existing plugin presentation.
 - An older plugin host that does not understand the optional description request can still run existing functions. Install all companion files from the same build to use the new editor.
 - The metadata response is limited to 65,535 UTF-8 bytes and JSON nesting to 32 levels. Function/parameter names, descriptions and defaults have display length limits; up to 32 safe choice entries per parameter are displayed.
-- Metadata is advisory. It never changes evaluation, storage in INIs, caching or the actual function signature.
+- Function descriptions remain advisory and retain the original function signatures. The separate optional settings capability below stores user-selected configuration and invalidates cached values when applied.
 
 ## 6. Examples
 
@@ -242,7 +258,102 @@ The existing $dll grammar uses commas outside parentheses as separators. For a l
 - [All language projects](../DLL%20example/README.md) — Delphi, C, C++, Rust, C#, VB.NET and C++/CLI include SmartieDescribe in their existing projects.
 - [Original plugin API](PLUGIN-API.md) — legacy ABI, lifecycle, functions and runtime details.
 
+## 7. Persistent plugin settings (build 124)
+
+Plugins can expose a small set of configuration fields in the Plugins tab. This is suitable for server addresses, units, credentials, file locations and other preferences shared by the plugin's functions. Each Smartie INI has its own independent settings. Select the plugin, click **Settings**, edit the fields and click **Save settings** to apply and persist them immediately. The dialog identifies the active INI and marks unsaved edits. Defaults resets the draft to the plugin's defaults. Cancel or Discard abandons the draft. The Plugins tab indicates whether defaults or saved settings are in use. Required settings errors prevent insertion until corrected. Function arguments apply to the individual command and editing them does not modify the stored settings. Setup's Apply and Cancel buttons do not undo a saved plugin preference.
+
+### Entry points (V2 optional pair)
+
+Both methods must be implemented to advertise settings. Numbered V1 functions, SmartieDescribe and all original hooks retain their contracts.
+
+Native C/C++ (use C linkage in C++):
+
+~~~cpp
+const char* __stdcall SmartieSettings(void);
+const char* __stdcall SmartieConfigure(const char* json);
+~~~
+
+Export both symbols with the normal native ABI. In Delphi use PAnsiChar and stdcall; in Rust use extern "system" and C string pointers. Return durable, NUL-terminated UTF-8 storage and keep it valid until copied. The incoming JSON pointer belongs to the host and is valid only during the call. Copy data needed later. Managed C#, VB.NET and C++/CLI use public string-returning methods on the existing LCDSmartie class, with zero and one string parameter respectively.
+
+### Schema returned by SmartieSettings
+
+~~~json
+{"api":2,"settings":[
+  {"key":"mode","name":"Mode","type":"choice","description":"Choose output case.",
+   "default":"normal","choices":["normal","upper"],"required":true},
+  {"key":"api_key","name":"API key","type":"password","default":""}
+]}
+~~~
+
+Each field has a unique stable key (1–48 ASCII characters, starting with a letter and followed by letters, digits or underscores; keys are normalized to lowercase), a display name and type (defaulting to the key and text respectively). Optional description provides a tooltip; default is a string, required is Boolean, and choices is an array of strings for choice fields. Keep keys stable when renaming fields. Up to 32 settings are supported. Each value is single-line and limited to 4,096 UTF-8 bytes. Total JSON must be under 65,536 bytes.
+
+| Type | Value format / control |
+| --- | --- |
+| text | Single-line text |
+| integer | Signed whole number |
+| number | Finite decimal number using a dot |
+| boolean | String "true" or "false", displayed as a checkbox |
+| choice | One of the declared string choices |
+| password | Masked text input |
+| file | File path with browse button |
+
+### Visual field reference for plugin creators
+
+The Settings form is generated by LCD Smartie from the schema. Each field object corresponds to a control.
+
+~~~text
+Example mode *                    name + required
+[ normal                      v ] type=choice, choices, current/default
+Choose the output mode.           description
+
+Prefix                            name
+[ LCD                           ] type=text
+
+[x] Indicator                     type=boolean
+[ ********                      ] type=password
+[ file path             ][Browse] type=file
+~~~
+
+For a single setting, the complete schema can be as short as:
+
+~~~json
+{"api":2,"settings":[
+  {"key":"mode","name":"Example mode","type":"choice",
+   "default":"normal","choices":["normal","upper"],"required":true}
+]}
+~~~
+
+SmartieConfigure receives an object such as {"mode":"upper"}. The plugin reads the stable key mode, validates the value and applies it to its state. Add default_setting: "mode" to an optional parameter description only if the function uses this value when the argument is blank. The same key connects the Settings window, the stored preference and the optional command argument.
+
+The native and managed showcase source files contain this visual reference beside the actual methods. Weather 2.1 includes a corresponding VB.NET reference.
+
+### Applying settings
+
+SmartieConfigure receives one JSON object with all declared keys and string values, including numbers and Boolean values.
+
+~~~json
+{"mode":"upper","api_key":""}
+~~~
+
+Return an empty string on success or a short validation message on rejection. Validate all values before committing changes to plugin state. Do not retain the incoming native pointer. Do not return or log passwords or other sensitive values. A plugin using any password field receives a generic configuration failure message in the UI if its callback rejects a configuration.
+
+During loading, the established initialization hook or managed constructor runs first, followed by schema discovery and SmartieConfigure with the saved values or defaults. Normal numbered and named function calls then use that configuration. This also happens after a worker crash, explicit plugin restart or application restart. Invalid saved values or rejected configuration block normal calls until settings are corrected; the settings dialog remains available when the worker is healthy. Older plugins lacking the optional pair continue on their existing call path.
+
+When a user saves, LCD Smartie validates the draft, invokes SmartieConfigure, and commits the settings through the active INI's atomic save mechanism. If the callback rejects, times out, or the INI save fails, the previous saved settings remain and the plugin is restarted with them. Successful changes invalidate the plugin's cached results. Keep configure quick and deterministic, and make it safe to call again. Direct native compatibility mode has no worker timeout isolation.
+
+### INI storage and credentials
+
+Smartie maintains a Plugin Settings V2 section in the selected INI, including a quoted -config path. Plugin identities include their normalized DLL path relative to the plugins folder. Values are encoded for safe INI storage. Password fields are protected using Windows DPAPI for the current Windows user. Backups preserve the protected values. When migrating to another account or computer, re-enter credentials if Windows cannot decrypt them. Ordinary settings and password schema defaults should never contain secret credentials. Plugins receive the actual values in memory and must handle them responsibly.
+
+See [Microsoft CryptProtectData](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) and [CryptUnprotectData](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptunprotectdata).
+
+### Try the examples
+
+All language projects implement the optional mode setting and expose it using function7 or the alias setting_value. The managed V2 showcase also demonstrates every field type, validates the entire settings object and reports whether a sample credential is set without revealing it. See the [example projects](../DLL%20example/README.md) for build instructions.
+
 ### Development history
+
+The numbers below refer to earlier development builds leading to 5.7.4.198.
 
 | Build | Added capability |
 | --- | --- |
@@ -250,5 +361,8 @@ The existing $dll grammar uses commas outside parentheses as separators. For a l
 | 119 | Passive V1/V2 indicators and combined API/search filters in the Plugins tab. |
 | 120 | Optional stable named function aliases, named $dll commands for screens/actions, generation-aware alias resolution and the Use name option. |
 | 121 | Named action callback diagnostics are reported as command errors in the action log. |
+| 124 | Optional paired plugin settings methods, per-INI persistence, restart restoration, DPAPI password protection and settings dialog. |
+| 128 | Explicit guided-command/example selection, exact command preview, settings state and active INI display, required-field insertion validation and preserved arguments after settings changes. |
+| 130 | Single guided command builder populated from examples, editable compound examples, and optional default_setting metadata for live per-INI defaults and argument overrides. |
 
 This reference will be extended as new V2 capabilities are implemented. The API version and field definitions allow future additions while preserving numbered function calls.

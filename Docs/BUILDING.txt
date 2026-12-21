@@ -1,6 +1,5 @@
 
 This project is built using Lazarus https://www.lazarus-ide.org
-Development verification uses Lazarus 4.8 and Free Pascal 3.2.2.
 
 Required Components
 ===================
@@ -12,12 +11,6 @@ the projects path:
  - Indy 10
      This can be installed via lazarus package manager
 
- - RichMemo (richmemopackage).
-     Install the RichMemo Lazarus package.
-
- - RunTimeTypeInfoControls, LazControls, LCL and FCL.
-     Register the packages supplied with Lazarus/FPC as needed.
-
  - ExceptionLogger (LCD Smartie fork).
      Register components/ExceptionLogger/ExceptionLogger.lpk in Lazarus.
 
@@ -25,17 +18,16 @@ Install all components before loading the LCD Smartie project.
 
 Building
 ========
+Open LCDSmartie.lpi in Lazarus and choose the 64 bit Release build mode.
+For a command-line build: lazbuild --build-mode="64 bit Release" LCDSmartie.lpi
+The official four-part version is configured in LCDSmartie.lpi. Keep
+MajorVersionNr, MinorVersionNr, RevisionNr, BuildNr and ProductVersion
+in sync. Build scripts obtain their product version from the project or EXE.
 
-From the repository root, open LCDSmartie.lpi and select the target build
-mode. For example, to compile the 64-bit debug build from the command line:
 
-  lazbuild --build-mode="64 bit Debug" LCDSmartie.lpi
+Built binaries are built into their proper places in the release-dir directory
 
-The 64-bit executable is generated under x64/release-dir; 32-bit builds
-use release-dir. The registered package paths must refer to the current
-checkout or to the installed external packages.
-
-Functional plugin hosts (Limbo Dev Edition 101 and later)
+Functional plugin hosts
 ========================================================
 Build the companion executables and managed bridges with:
 
@@ -51,12 +43,19 @@ their .config files, and the complete PluginBridge directory must be
 distributed together. A 32-bit main build must also include the workers
 appropriate to the Windows architecture it runs on.
 
-After successfully building LCD Smartie and its companion hosts, publish
+Build the self-contained remote display helper with:
+
+  powershell -ExecutionPolicy Bypass -File BuildRemoteDisplay.ps1
+
+The .NET 10 SDK is required. The helper is included in RemoteDisplay\ and
+uses the project product version.
+
+After successfully building LCD Smartie and its companion hosts, prepare
 the complete executable update into a numbered directory with:
 
   powershell -ExecutionPolicy Bypass -File PublishBuild.ps1
 
-The destination is x64/Limbo Dev Edition <build-number>. Deliver this
+The destination is x64/LCD Smartie <version>. Deliver this
 directory directly. The independent language projects and help files are
 in DLL example, and each project keeps its own compiled output.
 
@@ -67,8 +66,8 @@ the same protocol in .NET 10, with separate x86 and x64 apphosts placed in
 PluginBridge\x86\Modern and PluginBridge\x64\Modern. .NET 10 Runtime is
 only needed to run modern managed plugins; native and Framework plugins
 continue to use the established hosts. Modern workers require the matching
-runtime architecture. The language projects and help files reside in DLL
-example. API documentation is in Docs/PLUGIN-API.md and Docs/PLUGIN-V2.md. LegacyLoader/LegacyLoader.pas and its project
+runtime architecture. The current examples and API documentation reside
+in DLL example (see README.md). LegacyLoader/LegacyLoader.pas and its project
 remain available for older Smartie versions using the original protocol.
 The new host filenames are intentionally different, so updating the current
 build does not replace the old LegacyLoader.exe or root DNBridge.dll.
@@ -89,7 +88,7 @@ lcdsmartie	->
 		->DNBridge -> .net bridge dll source
 		->graphics -> image files for the program to use internally
 		->images -> skin images
-		->release-dir -> distribution runtime files and locally compiled executables
+		->release-dir -> after compiling, program and plugins can be found here. This whole folder would be zipped up for a release
 		->extras -> schematics, info, data sheets, etc.
 
 ---------------------------------------------------------------

@@ -9,4 +9,5 @@ Add: $dll(csharpplugin,2,12.5,7.5)
 Heart: $dll(csharpplugin,3,,)
 Counter: $dll(csharpplugin,4,,)
 Runtime: $dll(csharpplugin,20,,)
+Settings value: $dll(csharpplugin,7,,)
 [[END]]

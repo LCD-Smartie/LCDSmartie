@@ -29,6 +29,6 @@
     </ClCompile>
     <Link><SubSystem>Windows</SubSystem></Link>
   </ItemDefinitionGroup>
-  <ItemGroup><ClCompile Include="vcppdotnetplugin.cpp" /></ItemGroup><ItemGroup><Reference Include="System" /><Reference Include="System.Core" /></ItemGroup>
+  <ItemGroup><ClCompile Include="vcppdotnetplugin.cpp" /></ItemGroup><ItemGroup><Reference Include="System" /><Reference Include="System.Core" /><Reference Include="System.Runtime.Serialization" /><Reference Include="System.Xml" /></ItemGroup>
   <Import Project="$(VCTargetsPath)Microsoft.Cpp.targets" />
 </Project>

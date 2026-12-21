@@ -762,100 +762,76 @@ var
   exceptionString: string;
 begin
 
-  fDataLock.Enter();
-  try
-    if (pos(SysKey,Line) > 0) then
+  if Pos(SysKey, Line) > 0 then
+  begin
+    while DecodeArgs(Line, ApplicationActiveKey, MaxArgs, args, prefix, postfix, numargs) do
     begin
-      while decodeArgs(line, ApplicationActiveKey, maxArgs, args, prefix, postfix, numargs) do
-      begin
-        try
-          RequiredParameters(numargs, 1, 1);
-          Line := prefix + IntToStr(isapplicationactive(LCDSmartieDisplayForm.Data.change(args[1]))) + postfix;
-        except
-          on E: Exception do
-            Line := prefix + PrintException('[Application active: ' + E.Message + ']') + postfix;
-        end;
+      try
+        RequiredParameters(numargs, 1, 1);
+        Line := prefix + IntToStr(isapplicationactive(LCDSmartieDisplayForm.Data.change(args[1]))) + postfix;
+      except
+        on E: Exception do
+          Line := prefix + PrintException('[Application active: ' + E.Message + ']') + postfix;
       end;
     end;
-  finally
-    fDataLock.Leave();
-  end;
-  fDataLock.Enter();
-  try
-    if (pos(SysKey,Line) > 0) then
-    begin
-      while decodeArgs(line, CPUCoreUsageKey, maxArgs, args, prefix, postfix, numargs) do
-      begin
-        cpuval := '0';
-        try
-          RequiredParameters(numargs, 1, 2);
-          if numargs = 2 then
-            cpuname := stripspaces(LCDSmartieDisplayForm.Data.change(args[1]))+','+stripspaces(LCDSmartieDisplayForm.Data.change(args[2]))
-          else if numargs = 1 then
-            cpuname := stripspaces(LCDSmartieDisplayForm.Data.change(args[1]))
-          else
-            raise Exception.Create('Bad parameters');
 
-          for i := 0 to length(CPUUsageArray) - 1  do
+    while DecodeArgs(Line, CPUCoreUsageKey, MaxArgs, args, prefix, postfix, numargs) do
+    begin
+      try
+        RequiredParameters(numargs, 1, 2);
+        cpuname := stripspaces(LCDSmartieDisplayForm.Data.change(args[1]));
+        if numargs = 2 then
+          cpuname := cpuname + ',' + stripspaces(LCDSmartieDisplayForm.Data.change(args[2]));
+        cpuval := '0';
+        // Evaluate commands before taking the data lock: nested evaluation can
+        // enter other data providers or wait for a plugin worker.
+        fDataLock.Enter;
+        try
+          for i := 0 to Length(CPUUsageArray) - 1 do
             if CPUUsageArray[i].name = cpuname then
               cpuval := Format('%.0f', [CPUUsageArray[i].value]);
-
-          Line := prefix + cpuval + postfix
-        except
-          on E: Exception do
-          begin
-            exceptionString := PrintException('[SysCPUCoreusage: ' + CleanString(E.Message) + ']');
-
-            line := prefix + exceptionString + postfix;
-          end;
+        finally
+          fDataLock.Leave;
         end;
+        Line := prefix + cpuval + postfix;
+      except
+        on E: Exception do
+          Line := prefix + PrintException('[SysCPUCoreusage: ' + CleanString(E.Message) + ']') + postfix;
       end;
     end;
 
-  finally
-    fDataLock.Leave();
-  end;
-  fDataLock.Enter();
-  try
-    if (pos(SysKey,Line) > 0) then
+    while DecodeArgs(Line, CPUCoreSpeedKey, MaxArgs, args, prefix, postfix, numargs) do
     begin
-      while decodeArgs(line, CPUCoreSpeedKey, maxArgs, args, prefix, postfix, numargs) do
-      begin
+      try
+        RequiredParameters(numargs, 1, 2);
+        cpuname := stripspaces(LCDSmartieDisplayForm.Data.change(args[1]));
+        if numargs = 2 then
+          cpuname := cpuname + ',' + stripspaces(LCDSmartieDisplayForm.Data.change(args[2]));
         cpuval := '0';
+        fDataLock.Enter;
         try
-          RequiredParameters(numargs, 1, 2);
           if numargs = 2 then
           begin
-            cpuname := stripspaces(LCDSmartieDisplayForm.Data.change(args[1]))+','+stripspaces(LCDSmartieDisplayForm.Data.change(args[2]));
-            for i := 0 to length(CPUPerformanceArray) - 1  do
-            if CPUPerformanceArray[i].name = cpuname then
-              cpuval := Format('%.0f', [CPUPerformanceArray[i].value]);
+            for i := 0 to Length(CPUPerformanceArray) - 1 do
+              if CPUPerformanceArray[i].name = cpuname then
+                cpuval := Format('%.0f', [CPUPerformanceArray[i].value]);
           end
-          else if numargs = 1 then
+          else
           begin
-            cpuname := stripspaces(LCDSmartieDisplayForm.Data.change(args[1]));
             i := StrToInt(cpuname);
             if (i < 0) or (i >= Length(CPUPerformanceArray)) then
               raise ERangeError.Create('CPU core index out of range');
             cpuval := Format('%.0f', [CPUPerformanceArray[i].value]);
-          end
-          else
-            raise Exception.Create('Bad parameters');
-
-          Line := prefix + cpuval + postfix
-        except
-          on E: Exception do
-          begin
-            exceptionString := PrintException('[SysCPUCoreSpeed: ' + CleanString(E.Message) + ']');
-
-            line := prefix + exceptionString + postfix;
           end;
-
+        finally
+          fDataLock.Leave;
         end;
+        Line := prefix + cpuval + postfix;
+      except
+        on E: Exception do
+          Line := prefix + PrintException('[SysCPUCoreSpeed: ' + CleanString(E.Message) + ']') + postfix;
       end;
-     end;
-  finally
-    fDataLock.Leave();
+    end;
   end;
   fDataLock.Enter();
   try

@@ -36,56 +36,64 @@ type
   TCreditsForm = class(TForm)
     ThisVersion: TLabel;
     RootPanel: TPanel;
-    ScrollPanel: TPanel;
-    CreditPaintBox: TPaintBox;
+    CoreGroup: TGroupBox;
+    SupportGroup: TGroupBox;
+    SupportPaintBox: TPaintBox;
     OrigLabel: TLabel;
     Image1: TImage;
     Timer1: TTimer;
     HTMLLabel: TLabel;
     ForumLabel: TLabel;
-    Label3: TLabel;
-    procedure CloseClick(Sender: TObject);
+    OKButton: TButton;
     procedure HTMLLabelClick(Sender: TObject);
     procedure FormCreate(Sender: TObject);
-    procedure FormClose(Sender: TObject; var Action: TCloseAction);
     procedure ThisVersionClick(Sender: TObject);
     procedure Timer1Timer(Sender: TObject);
     procedure ForumLabelClick(Sender: TObject);
+    procedure SupportPaintBoxPaint(Sender: TObject);
   private
-    { Private declarations }
-    CreditList : TStringList;
-    YCoord : longint;
-    YMax : longint;
-    LineHeight : longint;
-  public
-    { Public declarations }
+    SupportStarted: QWord;
   end;
 
 procedure DoCreditsForm(Anchor: TCustomForm);
 
 implementation
 
-uses Windows, ShellApi, UConfig, UWindowPlacement;
+uses Windows, ShellApi, Types, UWindowPlacement;
 
 {$R *.lfm}
 
 procedure DoCreditsForm(Anchor: TCustomForm);
 var
   CreditsForm: TCreditsForm;
+  Target: TMonitor;
+  WorkArea, Outer: TRect;
+  X, Y, OuterWidth, OuterHeight: Integer;
 begin
   CreditsForm := TCreditsForm.Create(nil);
   try
-    RestoreWindowBounds(CreditsForm, Anchor, config.CreditsFormLeft, config.CreditsFormTop, 0, 0);
+    // The mouse identifies the monitor where the user opened the menu,
+    // including the tray menu when the main window is hidden.
+    Target := Screen.MonitorFromPoint(Mouse.CursorPos, mdNearest);
+    if Target = nil then Target := Screen.PrimaryMonitor;
+    if Target <> nil then
+    begin
+      WorkArea := Target.WorkareaRect;
+      OuterWidth := CreditsForm.Width;
+      OuterHeight := CreditsForm.Height;
+      if GetWindowRect(CreditsForm.Handle, Outer) then
+      begin
+        OuterWidth := Outer.Right - Outer.Left;
+        OuterHeight := Outer.Bottom - Outer.Top;
+      end;
+      X := WorkArea.Left + (WorkArea.Right - WorkArea.Left - OuterWidth) div 2;
+      Y := WorkArea.Top + (WorkArea.Bottom - WorkArea.Top - OuterHeight) div 2;
+      RestoreWindowBounds(CreditsForm, Anchor, X, Y, 0, 0);
+    end;
     CreditsForm.ShowModal;
-    CaptureWindowPosition(CreditsForm, config.CreditsFormLeft, config.CreditsFormTop);
   finally
     CreditsForm.Free;
   end;
-end;
-
-procedure TCreditsForm.CloseClick(Sender: TObject);
-begin
-  Close;
 end;
 
 procedure TCreditsForm.HTMLLabelClick(Sender: TObject);
@@ -114,59 +122,60 @@ begin
     Image1.Picture.LoadFromResourceName(HInstance, 'ABOUT LOGO RED');
   {$endif}
 
-  CreditList := TStringList.Create;
-  with CreditList do begin    // add core developers here in alpha order
-    Add('Core Development:');
-    Add('Afonso Infante');
-    Add('Carlo Adami');
-    Add('Chris Lansley');
-    Add('Cristiano Vaccarini');
-    Add('Mike van Meeteren');
-    Add('Anthony Blakemore');
-    Add(' ');
-    Add('Program Support:');
-    Add('Nikos Georgousis (Limbo)');
-    Add('Jason Jacobs (X7JAY7X)');
-  end;
-  with CreditPaintBox.Canvas do begin
-    with Brush do begin
-      Color := ScrollPanel.Color;
-      Style := bsSolid;
-    end;
-    with Pen do begin
-      Color := ScrollPanel.Color;
-      Style := psSolid;
-      Mode := pmCopy;
-    end;
-    LineHeight := TextHeight('X')*3 div 2;
-    YMax := LineHeight*CreditList.Count+ScrollPanel.Height;
-    YCoord := YMax;
-  end;
-end;
-
-procedure TCreditsForm.FormClose(Sender: TObject;
-  var Action: TCloseAction);
-begin
-  CreditList.Free;
+  SupportStarted := GetTickCount64;
+  Timer1.Enabled := True;
 end;
 
 procedure TCreditsForm.Timer1Timer(Sender: TObject);
-var
-  Y,Loop : longint;
 begin
-  inc(YCoord);
-  if (YCoord > YMax) then begin
-    with CreditPaintBox.Canvas do begin
-      Rectangle(0,0,ScrollPanel.Width,ScrollPanel.Height);
+  SupportPaintBox.Invalidate;
+end;
+
+procedure TCreditsForm.SupportPaintBoxPaint(Sender: TObject);
+const
+  SupportNames: array[0..2] of String = (
+    'Nikos Georgousis (Limbo)',
+    'Jason Jacobs (X7JAY7X)',
+    'James (hydrolisk1792)');
+  ArrivalTime = 750;
+  HoldTime = 1000;
+  DepartureTime = 650;
+  CycleTime = ArrivalTime + HoldTime + DepartureTime;
+var
+  Elapsed, Phase: QWord;
+  Name: String;
+  NameWidth, CenterX, X, Y: Integer;
+  T, Ease: Double;
+begin
+  Elapsed := GetTickCount64 - SupportStarted;
+  Phase := Elapsed mod CycleTime;
+  Name := SupportNames[(Elapsed div CycleTime) mod Length(SupportNames)];
+  with SupportPaintBox.Canvas do
+  begin
+    Brush.Color := SupportGroup.Color;
+    FillRect(SupportPaintBox.ClientRect);
+    Font.Assign(SupportPaintBox.Font);
+    NameWidth := TextWidth(Name);
+    CenterX := (SupportPaintBox.Width - NameWidth) div 2;
+    if Phase < ArrivalTime then
+    begin
+      // Ease out with a small overshoot before settling at the center.
+      T := Phase / ArrivalTime - 1;
+      Ease := 1 + 2.2 * T * T * T + 1.2 * T * T;
+      X := Round(SupportPaintBox.Width + (CenterX - SupportPaintBox.Width) * Ease);
+    end
+    else if Phase < ArrivalTime + HoldTime then X := CenterX
+    else
+    begin
+      // Pull back briefly, then accelerate out to the left.
+      T := (Phase - ArrivalTime - HoldTime) / DepartureTime;
+      Ease := 2.2 * T * T * T - 1.2 * T * T;
+      X := Round(CenterX + (-NameWidth - CenterX) * Ease);
     end;
-    YCoord := 0;
-  end;
-  with CreditPaintBox.Canvas do begin
-    for Loop := 0 to CreditList.Count-1 do begin
-      Y := (ScrollPanel.Height-YCoord)+(Loop*LineHeight);
-      Rectangle(0,Y-1,ScrollPanel.Width,Y+LineHeight+2);
-      TextOut(5,Y,CreditList[Loop]);
-    end;
+    Y := (SupportPaintBox.Height - TextHeight(Name)) div 2;
+    Brush.Style := bsClear;
+    TextOut(X, Y, Name);
+    Brush.Style := bsSolid;
   end;
 end;
 

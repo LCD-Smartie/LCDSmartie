@@ -2,34 +2,36 @@
 
 ![LCD Smartie logo](Docs/logo1.png)
 
-LCD Smartie is an open-source Windows application for character LCDs, PC monitoring, configurable displays and hardware integrations. It is developed in Object Pascal using Lazarus and Free Pascal.
+LCD Smartie is an open-source Windows application for monitoring a PC, building configurable screens and driving character LCDs, virtual displays and compatible hardware. It is developed in Object Pascal with Lazarus and Free Pascal.
 
-This is the public development branch **limbo-dev**, based on the official LCD Smartie repository and the work of its previous maintainers and contributors. Development builds are intended for community testing and feedback. Official stable releases are published separately on [GitHub Releases](https://github.com/LCD-Smartie/LCDSmartie/releases).
+The `limbo-dev` branch contains ongoing development for **5.7.4.198**. The four-part version is now used throughout the application. This is a development snapshot for community testing. Stable releases will be announced on [GitHub Releases](https://github.com/LCD-Smartie/LCDSmartie/releases).
 
-## Development highlights
+## What's new since the 5.6 series
 
-- Safer INI loading, backup recovery and multi-instance configuration.
-- Resizable Setup, a custom character pixel editor and per-screen and global character slots.
-- Dynamic screen editing and LCD preview, support for up to 32 rows, and scalable skins.
-- Permanent network adapter and IP address mappings, performance counter management, and improved display driver settings.
-- Action execution diagnostics, filtering and live condition evaluation.
-- Isolated native and managed plugin hosts, support for .NET Framework and .NET 10, and optional V2 plugin function and parameter descriptions and named calls.
+- Safer INI loading, per-configuration recovery, protected backups, and transactional Setup changes.
+- Up to 32 rows and 100 characters per row, a dynamic screen editor, live LCD previews and scalable skins.
+- Screen and theme names, combined screen filters, quick command search and an improved action editor and log.
+- Draw custom characters with the mouse, store 32 reusable designs and assign global or screen-specific characters. Ten built-in progress bar styles are available.
+- Permanent network adapter and IP address numbers, DHCP-following address slots, and friendlier performance counters with aliases, conversions and rounding.
+- Isolated native and managed plugin execution, .NET Framework and .NET 10 support, and optional V2 plugin metadata and per-INI settings.
+- Local external application control using Registry or JSON, plus encrypted display mirroring with discovery and pairing.
+- Driver reconnection, diagnostic reports, skin validation and backup management in Setup.
 
 ## Documentation
 
-Start with the [documentation index](Docs/README.md).
+- [Start here: documentation index](Docs/README.md)
+- [Development changes and compatibility](Docs/Development%20Changes.md)
+- [Build instructions](Docs/BUILDING.txt)
+- [Plugin API V1](Docs/PLUGIN-API.md) and [Plugin API V2](Docs/PLUGIN-V2.md)
+- [Plugin projects and examples](DLL%20example/README.md)
+- [External application control](Docs/Smartie%20Direct.md) and [remote display sharing](Docs/Remote%20Display%20Sharing.md)
+- [Skin artwork and scaling](Docs/2x%20Skin%20Artwork.md)
+- [Version history](Docs/VersionChanges.md)
 
-- [Building LCD Smartie](Docs/BUILDING.txt)
-- [Plugin API V1 and optional features](Docs/PLUGIN-API.md)
-- [Plugin API V2 reference](Docs/PLUGIN-V2.md)
-- [Independent plugin example projects](DLL%20example/README.md)
-- [2x skin artwork](Docs/2x%20Skin%20Artwork.md)
-- [Previous release history](Docs/VersionChanges.md)
+## Contributing and reporting problems
 
-## Development and contributions
+Report issues with the displayed version, Windows version, architecture, display driver, relevant screen command and reproduction steps. Setup > Tools can copy diagnostic information. Check reports for private configuration or network information before sharing them.
 
-Contributions, testing and bug reports are welcome through [GitHub Issues](https://github.com/LCD-Smartie/LCDSmartie/issues) and the [LCD Smartie community forums](https://lcdsmartie.org/forums).
+Contributions and feedback are welcome on [GitHub Issues](https://github.com/LCD-Smartie/LCDSmartie/issues) and the [LCD Smartie forums](https://lcdsmartie.org/forums).
 
-Build artifacts, private configuration, cache files and local testing output belong in the local development or release folders. The development branch contains the source and build instructions required to reproduce the project.
-
-LCD Smartie is distributed under the [GNU General Public License](LICENSE); bundled components retain their applicable notices.
+LCD Smartie was originally created by BasieP and continues through the work of its developers, contributors and community. It is distributed under the [GNU General Public License](LICENSE). Bundled components retain their applicable notices.

@@ -9,4 +9,5 @@ Add: $dll(DemoC++Plugin,2,12.5,7.5)
 Heart: $dll(DemoC++Plugin,3,,)
 Counter: $dll(DemoC++Plugin,4,,)
 Runtime: $dll(DemoC++Plugin,20,,)
+Settings value: $dll(DemoC++Plugin,7,,)
 [[END]]

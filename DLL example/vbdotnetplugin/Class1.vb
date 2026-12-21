@@ -20,6 +20,10 @@
 '
 Imports System
 Imports System.Globalization
+Imports System.Collections.Generic
+Imports System.IO
+Imports System.Text
+Imports System.Runtime.Serialization.Json
 
 Namespace vbdotnetplugin
     ' [V1 REQUIRED] Public LCDSmartie class and public parameterless constructor.
@@ -27,6 +31,7 @@ Namespace vbdotnetplugin
     Public NotInheritable Class LCDSmartie
         Implements IDisposable
         Private calls As Integer
+        Private configuredMode As String = "normal"
         '
         ' ================================================================
         ' V1 CALLABLE FUNCTIONS - IMPLEMENT AT LEAST ONE
@@ -77,7 +82,7 @@ Namespace vbdotnetplugin
         Public Function SmartieDemo() As String
             Return String.Join(vbLf, New String() {
                 "$dll(vbdotnetplugin,1,Hello,LCD)", "$dll(vbdotnetplugin,2,12.5,7.5)",
-                "$dll(vbdotnetplugin,3,,)", "$dll(vbdotnetplugin,4,,)", "$dll(vbdotnetplugin,20,,)"})
+                "$dll(vbdotnetplugin,3,,)", "$dll(vbdotnetplugin,4,,)", "$dll(vbdotnetplugin,7,,)", "$dll(vbdotnetplugin,20,,)"})
         End Function
         '
         ' V1 OPTIONAL MANAGED CLEANUP
@@ -125,8 +130,64 @@ Namespace vbdotnetplugin
                    "{""id"":2,""alias"":""add"",""name"":""Add numbers"",""description"":""Add two decimal numbers using a dot as decimal separator."",""parameters"":[{""name"":""First number"",""type"":""number"",""description"":""First operand."",""default"":""12.5"",""required"":true},{""name"":""Second number"",""type"":""number"",""description"":""Second operand."",""default"":""7.5"",""required"":true}]}," & _
                    "{""id"":3,""alias"":""heart"",""name"":""Heart character"",""description"":""Return an inline LCD custom-character definition and display it."",""parameters"":[]}," & _
                    "{""id"":4,""alias"":""counter"",""name"":""Counter"",""description"":""Return the number of times this function has been called since initialization."",""parameters"":[]}," & _
-                   "{""id"":20,""alias"":""runtime"",""name"":""Runtime"",""description"":""Return the language or managed runtime version."",""parameters"":[]}" & _
+                   "{""id"":7,""alias"":""setting_value"",""name"":""Settings value"",""description"":""Display the currently applied plugin settings without revealing passwords."",""parameters"":[]},{""id"":20,""alias"":""runtime"",""name"":""Runtime"",""description"":""Return the language or managed runtime version."",""parameters"":[]}" & _
                    "]}"
+        End Function
+
+        ' ================================================================
+        ' V2 OPTIONAL CAPABILITY - USER CONFIGURATION SETTINGS
+        ' ================================================================
+        ' [V2 OPTIONAL] SmartieSettings returns a schema; SmartieConfigure applies values.
+        ' SETTINGS WINDOW REFERENCE (LCD Smartie generates the controls)
+        '
+        '   Example mode *                <- name + required
+        '   [ normal                  v ] <- type=choice, choices, default
+        '   Choose the output mode.       <- description
+        '
+        ' The invisible stable key "mode" is returned to SmartieConfigure:
+        '   {"mode":"normal"}
+        ' Use text/integer/number for edit boxes, choice for a list,
+        ' boolean for a checkbox, password for masked entry and file for Browse.
+        ' An optional parameter may publish default_setting:"mode" in SmartieDescribe
+        ' if a blank argument uses the configured mode. The plugin resolves the
+        ' empty argument and validates explicit overrides. See the V2 showcase function8.
+        ' Settings are generated, saved and restored by the host; the DLL owns its values.
+        ' Implement BOTH methods/exports to enable the Settings button. Neither is required
+        ' for a V1 plugin or a V2 plugin using only descriptions and aliases.
+        ' JSON schema: api=2, settings array; each field has a unique key, name, type,
+        ' description, default (string), optional choices (string array) and required flag.
+        ' Smartie supplies a JSON object mapping keys to strings, after initialization
+        ' and again following a settings change or worker reload. Return an empty string
+        ' on success or a short diagnostic on rejection. Validate all values before
+        ' changing state. Never return credentials in diagnostics or callable results.
+        ' Settings belong to the active Smartie INI. They are restored by Smartie itself.
+        ' This small example uses one closed choice, normal or upper.
+        ' Use $dll(vbdotnetplugin,7,,) or $dll(vbdotnetplugin,setting_value,,) to check the applied settings.
+        ' The numbered function is still an optional ordinary V1 function.
+        ' ================================================================
+        ' [V1 CALLABLE] Function 7 reads the active settings.
+        Public Function function7(a As String, b As String) As String
+            Return configuredMode
+        End Function
+        Public Function SmartieSettings() As String
+            Return "{""api"":2,""settings"":[{""key"":""mode"",""name"":""Example mode"",""type"":""choice"",""description"":""Choose the mode returned by function7."",""default"":""normal"",""choices"":[""normal"",""upper""],""required"":true}]}"
+        End Function
+        Public Function SmartieConfigure(json As String) As String
+            Try
+                Dim serializer As New DataContractJsonSerializer(GetType(Dictionary(Of String, String)),
+                    New DataContractJsonSerializerSettings With {.UseSimpleDictionaryFormat = True})
+                Dim values As Dictionary(Of String, String)
+                Using stream As New MemoryStream(Encoding.UTF8.GetBytes(json))
+                    values = DirectCast(serializer.ReadObject(stream), Dictionary(Of String, String))
+                End Using
+                Dim mode As String = Nothing
+                If values Is Nothing OrElse Not values.TryGetValue("mode", mode) OrElse
+                    (mode <> "normal" AndAlso mode <> "upper") Then Return "Choose normal or upper."
+                configuredMode = mode
+                Return ""
+            Catch
+                Return "Invalid plugin settings."
+            End Try
         End Function
     End Class
 End Namespace

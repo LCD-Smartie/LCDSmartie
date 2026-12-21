@@ -27,11 +27,10 @@ unit UConfig;
 
 interface
 
-Uses  Windows, SysUtils, Classes, comctrls, Graphics, SyncObjs;
+Uses  Windows, SysUtils, Classes, comctrls, Graphics, SyncObjs, UPluginSettings;
 
 const
   ConfigMoveWriteThrough = $00000008; // MOVEFILE_WRITE_THROUGH
-  LimboDevEdition = 'Limbo Dev Edition 121';
   sMyConfigFileFormatVersion = '1.0';
   sMyScreenTextSyntaxVersion = '1.0';
 
@@ -114,6 +113,7 @@ type
   TActionRuleArray = array[1..MaxActions, 1..6] of String;
 
   TScreen = Record
+    Name: String;
     line: array [1..MaxLines] of TScreenLine;
     settings: TScreenSettings;
     CustomCharacters: Array[1..8] of string;
@@ -174,6 +174,11 @@ type
   end;
   TNetworkAdapterBindings = array[0..MaxNetworkAdapterNumber] of TNetworkAdapterBinding;
 
+  TScreenFilter = record
+    Status, Content, Theme: Integer;
+    NameQuery: String;
+  end;
+
   TConfig = class(TObject)
   private
     fScreenSize: Integer;
@@ -186,6 +191,7 @@ type
     FNetworkBindingsInitialized: Boolean;
     FNetworkBindingsLock: TCriticalSection;
     FPerfSettingsLock: TCriticalSection;
+    FPluginSettings: TPluginSettingsStore;
     function loadINI(UseDefaults: Boolean): Boolean;
     procedure saveINI(ReplaceExisting: Boolean);
     procedure SetScreenSize(con: Integer);
@@ -216,6 +222,10 @@ type
     sTrayIcon: String;
     LastTabIndex: Integer; // last config tab index
     LastMainTabIndex: Integer;
+    LastMainTabName: String;
+    ScreenFilter: TScreenFilter;
+    ThemeNames: array[1..MaxThemes] of String;
+    AutoConfigBackup: Boolean;
     localeFormat: TFormatSettings;
     bHideOnStartup: Boolean;
     bAutoStart, bAutoStartHide, bStartAsAdmin, bUseTaskScheduler: Boolean;
@@ -243,6 +253,7 @@ type
     distLog: String;
     screen: Array[1..MaxScreens] of Tscreen;
     ShutdownMessage: Array[1..MaxLines] of string;
+    ShutdownBacklightOff, ShutdownClearDisplay: Boolean;
     winampLocation: String;
     boincEnabled: Boolean;
     actionsArray: TActionRuleArray;
@@ -277,6 +288,14 @@ type
     EmulateLCD : boolean;
     DoubleMainWindowSize: Boolean;
     EnableRemoteSend: boolean;
+    MirrorRole, MirrorPort: Integer;
+    MirrorName, MirrorPairCode: String;
+    MirrorLocalOnly, MirrorFallback: Boolean;
+    DirectEnabled, DirectLegacy, DirectDefault: Boolean;
+    DirectInstanceName: String;
+    ExternalScreens, ExternalThemes, ExternalPersist: Boolean;
+    JsonEnabled, JsonScreens, JsonThemes, JsonPersist: Boolean;
+    ExternalScreenOverride, ExternalScreenOriginal, ExternalScreenApplied: array[1..MaxScreens] of Boolean;
     RemoteSendBindIP: string;
     RemoteSendPort: string;
     RemoteSendPassword: string;
@@ -340,11 +359,13 @@ type
     property width: Integer read P_width;
     property height: Integer read P_height;
     property filename: String read sFileName write sFileName;
+    property PluginSettings: TPluginSettingsStore read FPluginSettings;
     constructor Create(filename: String);
     destructor Destroy; override;
     procedure GetNetworkBindings(out Bindings: TNetworkAdapterBindings; out Initialized: Boolean);
     procedure SetNetworkBindings(const Bindings: TNetworkAdapterBindings; Initialized: Boolean);
     function GetNetworkBinding(Number: Integer): TNetworkAdapterBinding;
+    function ThemeName(Number: Integer): String;
     procedure GetPerfSettings(out Settings: TPerfSettingsArray);
     procedure SetPerfSetting(Index: Integer; const Setting: TPerfSettings);
   end;
@@ -457,6 +478,7 @@ begin
   inherited Create;
   FNetworkBindingsLock := TCriticalSection.Create;
   FPerfSettingsLock := TCriticalSection.Create;
+  FPluginSettings := TPluginSettingsStore.Create;
   DriverParameters := TStringList.Create;
   sFileName := ExpandFileName(filename);
   xiMinFadeContrast := 0;
@@ -474,6 +496,7 @@ begin
   DriverParameters.Free;
   FNetworkBindingsLock.Free;
   FPerfSettingsLock.Free;
+  FPluginSettings.Free;
   RSSList.Names.Free;
   RSSList.Addresses.Free;
   inherited Destroy;
@@ -513,6 +536,12 @@ begin
   finally
     FNetworkBindingsLock.Leave;
   end;
+end;
+
+function TConfig.ThemeName(Number: Integer): String;
+begin
+  Result := '';
+  if (Number >= 1) and (Number <= MaxThemes) then Result := ThemeNames[Number];
 end;
 
 procedure TConfig.GetPerfSettings(out Settings: TPerfSettingsArray);
@@ -660,7 +689,9 @@ begin
   SettingsFormPosTop := initfile.ReadInteger('General Settings', 'SettingsFormPosTop', 500);
   SettingsFormPosLeft := initfile.ReadInteger('General Settings', 'SettingsFormPosLeft', 500);
   SettingsFormPosHeight := initfile.ReadInteger('General Settings', 'SettingsFormPosHeight', 650);
-  SettingsFormPosWidth := initfile.ReadInteger('General Settings', 'SettingsFormPosWidth', 1212);
+  SettingsFormPosWidth := initfile.ReadInteger('General Settings', 'SettingsFormPosWidth', 1480);
+  if initfile.ReadInteger('General Settings', 'SetupNameLayoutVersion', 0) = 0 then
+    SettingsFormPosWidth := Max(1480, SettingsFormPosWidth);
   EditFormPosTop := initfile.ReadInteger('General Settings', 'EditFormPosTop', 600);
   EditFormPosLeft := initfile.ReadInteger('General Settings', 'EditFormPosLeft', 600);
   EditFormPosHeight := initfile.ReadInteger('General Settings', 'EditFormPosHeight', 177);
@@ -674,6 +705,14 @@ begin
 
   LastTabIndex := initfile.ReadInteger('General Settings', 'LastTab', 0);
   LastMainTabIndex := initfile.ReadInteger('General Settings', 'LastMainTab', 0);
+  LastMainTabName := initfile.ReadString('General Settings', 'LastMainTabName', '');
+  ScreenFilter.Status := EnsureRange(initfile.ReadInteger('Screen Filter', 'Status', 0), 0, 2);
+  ScreenFilter.Content := EnsureRange(initfile.ReadInteger('Screen Filter', 'Content', 0), 0, 2);
+  ScreenFilter.Theme := EnsureRange(initfile.ReadInteger('Screen Filter', 'Theme', 0), 0, MaxThemes);
+  ScreenFilter.NameQuery := initfile.ReadString('Screen Filter', 'Name', '');
+  for iTemp := 1 to MaxThemes do
+    ThemeNames[iTemp] := initfile.ReadString('Theme Names', Format('Theme%.2d', [iTemp]), '');
+  AutoConfigBackup := initfile.ReadBool('General Settings', 'AutoConfigBackup', True);
 
   baudrate := initfile.ReadInteger('Communication Settings', 'Baudrate', 8);
   comPort := initfile.ReadInteger('Communication Settings', 'COMPort', 1);
@@ -702,7 +741,7 @@ begin
   xiHDTimingMultiplier := initFile.ReadInteger('Communication Settings',
    'HDTimingMultiplier', 1);
 
-  refreshRate := initfile.ReadInteger('General Settings', 'RefreshRate', 75);
+  refreshRate := Max(1, initfile.ReadInteger('General Settings', 'RefreshRate', 75));
   winampLocation := initfile.ReadString('General Settings', 'WinAmpLocation',
     'C:\Program Files\Winamp\winamp.exe');
 
@@ -714,15 +753,21 @@ begin
   for ScreenCount := 1 to MaxScreens do
   begin
     sScreen := 'Screen ' + Format('%.2u', [ScreenCount], localeFormat);
+    screen[ScreenCount].Name := initFile.ReadString(sScreen, 'Name', '');
+    ExternalScreenOverride[ScreenCount] := False;
     screen[ScreenCount].settings.enabled  := initFile.ReadBool(sScreen, 'Enabled', false);
-    screen[ScreenCount].settings.theme := initFile.ReadInteger(sScreen, 'Theme', 1)-1;
-    screen[ScreenCount].settings.showTime := initFile.ReadInteger(sScreen, 'ShowTime', 10);
+    screen[ScreenCount].settings.theme := EnsureRange(initFile.ReadInteger(sScreen, 'Theme', 1), 1, MaxThemes)-1;
+    screen[ScreenCount].settings.showTime := EnsureRange(initFile.ReadInteger(sScreen, 'ShowTime', 10), 1, High(Integer) div 1000);
     screen[ScreenCount].settings.bSticky := initFile.ReadBool(sScreen, 'Sticky', false);
 
-    screen[ScreenCount].settings.TransitionTime := initFile.ReadInteger(sScreen, 'TransitionTime', 20);
-    screen[ScreenCount].settings.TransitionTime := initFile.ReadInteger(sScreen, 'InteractionTime', 20); // compatibilty to be removed in later version
-    screen[ScreenCount].settings.TransitionStyle := TTransitionStyle(initFile.ReadInteger(sScreen, 'TransitionStyle',1));
-    screen[ScreenCount].settings.TransitionStyle := TTransitionStyle(initFile.ReadInteger(sScreen, 'Interaction',1)); // compatibilty to be removed in later version
+    // Prefer current keys, with the old Interaction names as a fallback.
+    iTemp := initFile.ReadInteger(sScreen, 'InteractionTime', 20);
+    screen[ScreenCount].settings.TransitionTime := EnsureRange(
+      initFile.ReadInteger(sScreen, 'TransitionTime', iTemp), 1, High(Integer) div 100);
+    iTemp := initFile.ReadInteger(sScreen, 'Interaction', 1);
+    iTemp := initFile.ReadInteger(sScreen, 'TransitionStyle', iTemp);
+    if not (iTemp in [Ord(Low(TTransitionStyle))..Ord(High(TTransitionStyle))]) then iTemp := Ord(tsNone);
+    screen[ScreenCount].settings.TransitionStyle := TTransitionStyle(iTemp);
 
     for LineCount := 1 to MaxLines do
     begin
@@ -740,9 +785,9 @@ begin
   end;
 
   distLog := initfile.ReadString('General Settings', 'DistLog', 'C:\repllog.txt');
-  emailPeriod := initfile.ReadInteger('General Settings', 'EmailPeriod', 10);
-  dllPeriod := initfile.ReadInteger('General Settings', 'DLLPeriod', 250);
-  scrollPeriod := initfile.ReadInteger('General Settings', 'ScrollPeriod', 200);
+  emailPeriod := EnsureRange(initfile.ReadInteger('General Settings', 'EmailPeriod', 10), 1, High(Integer) div 60000);
+  dllPeriod := Max(1, initfile.ReadInteger('General Settings', 'DLLPeriod', 250));
+  scrollPeriod := Max(1, initfile.ReadInteger('General Settings', 'ScrollPeriod', 200));
 
   alwaysOnTop := initFile.ReadBool('General Settings', 'AlwaysOnTop', false);
 
@@ -758,7 +803,7 @@ begin
     RememberDriverParameters(DriverParameters, DisplayDLLName, DisplayDLLParameters);
 
 
-  xScreenType := TScreenType(initFile.ReadInteger('General Settings', 'LCDType', 0));
+  xScreenType := TScreenType(EnsureRange(initFile.ReadInteger('General Settings', 'LCDType', 0), Ord(Low(TScreenType)), Ord(High(TScreenType))));
 
   // Readonly settings - not set at all.
 {
@@ -795,8 +840,8 @@ begin
 
   xIR_brightness := initFile.ReadInteger('General Settings', 'IRBrightness', 3);
 
-  DLL_contrast := initFile.ReadInteger('General Settings', 'DLLContrast', 127);
-  DLL_brightness := initFile.ReadInteger('General Settings', 'DLLBrightness',127);
+  DLL_contrast := EnsureRange(initFile.ReadInteger('General Settings', 'DLLContrast', 127), 0, 255);
+  DLL_brightness := EnsureRange(initFile.ReadInteger('General Settings', 'DLLBrightness',127), 0, 255);
 
   randomScreens := initFile.ReadBool('General Settings', 'RandomScreens',
     false);
@@ -805,12 +850,14 @@ begin
     '1437');
   foldEnabled := initFile.ReadBool('General Settings', 'FoldEnabled',
     false);
-  gameRefresh := initFile.ReadInteger('General Settings', 'GameRefresh', 1);
+  gameRefresh := EnsureRange(initFile.ReadInteger('General Settings', 'GameRefresh', 1), 1, High(Integer) div 60000);
 
   checkUpdates := initFile.ReadBool('General Settings', 'CheckUpdates', true);
 
-  colorOption := initFile.ReadInteger('General Settings', 'ColorOption', 4);
+  colorOption := EnsureRange(initFile.ReadInteger('General Settings', 'ColorOption', 4), 0, 5);
 
+  ShutdownBacklightOff := initFile.ReadBool('General Settings', 'ShutdownBacklightOff', True);
+  ShutdownClearDisplay := initFile.ReadBool('General Settings', 'ShutdownClearDisplay', False);
   bHideOnStartup := initFile.ReadBool('General Settings', 'HideOnStartup', false);
   bAutoStart := initFile.ReadBool('General Settings', 'AutoStart', false);
   bAutoStartHide := initFile.ReadBool('General Settings', 'AutoStartHidden', false);
@@ -891,11 +938,27 @@ begin
 
   // remote screen
   EnableRemoteSend := initFile.ReadBool('General Settings', 'EnableRemoteSend', false);
+  MirrorRole := EnsureRange(initFile.ReadInteger('Remote Display', 'Role', 0), 0, 2);
+  MirrorPort := EnsureRange(initFile.ReadInteger('Remote Display', 'Port', 6089), 1, 65535);
+  MirrorName := initFile.ReadString('Remote Display', 'Name', GetEnvironmentVariable('COMPUTERNAME'));
+  MirrorLocalOnly := initFile.ReadBool('Remote Display', 'LocalOnly', False);
+  MirrorFallback := initFile.ReadBool('Remote Display', 'FallbackToLocal', False);
+  DirectEnabled := initFile.ReadBool('External Application Control', 'Enabled', False);
+  DirectLegacy := DirectEnabled;
+  ExternalScreens := initFile.ReadBool('External Application Control', 'AllowScreens', False);
+  ExternalThemes := initFile.ReadBool('External Application Control', 'AllowThemes', False);
+  ExternalPersist := initFile.ReadBool('External Application Control', 'SaveScreens', False);
+  JsonEnabled := initFile.ReadBool('External Application JSON', 'Enabled', False);
+  JsonScreens := initFile.ReadBool('External Application JSON', 'AllowScreens', False);
+  JsonThemes := initFile.ReadBool('External Application JSON', 'AllowThemes', False);
+  JsonPersist := initFile.ReadBool('External Application JSON', 'SaveScreens', False);
+  DirectDefault := initFile.ReadBool('Direct Control', 'DefaultTarget', True);
+  DirectInstanceName := initFile.ReadString('Direct Control', 'InstanceName', '');
   RemoteSendBindIP := initFile.ReadString('General Settings', 'RemoteSendBindIP', '0.0.0.0');
   RemoteSendPort := initFile.ReadString('General Settings', 'RemoteSendPort', '6088');
   RemoteSendPassword := initFile.ReadString('General Settings', 'RemoteSendPassword', 'password1234');
   RemoteSendUseSSL := initFile.ReadBool('General Settings', 'RemoteSendUseSSL', false);
-  ActionsTimer := initFile.ReadInteger('General Settings', 'ActionsTimer', 250);
+  ActionsTimer := Max(150, initFile.ReadInteger('General Settings', 'ActionsTimer', 250));
 
   for i := 1 to MaxPerfCounters do
   begin
@@ -916,6 +979,8 @@ begin
       PerfSettings[i].AliasName := '';
   end;
 
+  RSSList.Names.Clear;
+  RSSList.Addresses.Clear;
   initfile.ReadSection('RSS', RSSList.Names);
 
   if RSSList.Names.Count = 0 then
@@ -965,12 +1030,11 @@ begin
   for i := 0 to MaxSavedCustoms -1 do
   begin
     s := initfile.ReadString('Saved Custom Characters', inttostr(i), '0 0 0 0 0 0 0 0');
-    CCharSplit  := SplitString(s, ' ');
-    for j := 0 to 7 do
-      try
-        SavedCustomChars[i][j] := strtoint(CCharSplit[j]);
-      except
-      end;
+    CCharSplit := SplitString(s, ' ');
+    SavedCustomChars[i] := Default(TCustomArray);
+    for j := 0 to Min(7, High(CCharSplit)) do
+      if TryStrToInt(CCharSplit[j], iTemp) then
+        SavedCustomChars[i][j] := EnsureRange(iTemp, 0, 31);
   end;
 
   SkinError := initFile.ReadBool('General Settings', 'SkinError', false);
@@ -989,7 +1053,7 @@ begin
   ShowFoldingAtHome := initfile.ReadBool('General Settings', 'ShowFoldingAtHome', True);
   ShowEmail := initfile.ReadBool('General Settings', 'ShowEmail', True);
 
-  TabsPosition := TTabPosition(initfile.ReadInteger('General Settings', 'TabsPosition', 3));
+  TabsPosition := TTabPosition(EnsureRange(initfile.ReadInteger('General Settings', 'TabsPosition', 3), Ord(Low(TTabPosition)), Ord(High(TTabPosition))));
 
   ActionLogTop := initfile.ReadInteger('General Settings', 'ActionLogTop', UnsetWindowPosition);
   ActionLogLeft := initfile.ReadInteger('General Settings', 'ActionLogLeft', UnsetWindowPosition);
@@ -1011,7 +1075,7 @@ begin
   OneBySixteenFixup := initfile.ReadBool('General Settings', 'OneBySixteenFixup', False);
   ShowLegacyLoader := initfile.ReadBool('General Settings', 'ShowLegacyLoader', False);
   Snapping := initfile.ReadBool('General Settings', 'Snapping', False);
-  ExceptionOption := initfile.ReadInteger('General Settings', 'ExceptionOption', 0);
+  ExceptionOption := EnsureRange(initfile.ReadInteger('General Settings', 'ExceptionOption', 0), 0, 2);
   ExceptionText := initFile.ReadString('General Settings', 'ExceptionText', 'ExExEx');
 
   demoColA := StringToColor(initfile.ReadString('Plugin Demo Colors', 'demoColA', '$002B9AAE'));
@@ -1021,6 +1085,7 @@ begin
   demoColE := StringToColor(initfile.ReadString('Plugin Demo Colors', 'demoColE', '$005ED6DF'));
   demoColF := StringToColor(initfile.ReadString('Plugin Demo Colors', 'demoColF', '$00C2F8C2'));
 
+  FPluginSettings.LoadFromIni(initfile);
   Result := True;
   finally
     initfile.Free;
@@ -1035,7 +1100,8 @@ var
   sScreen, sLine, sPOPAccount, sGameLine, tempStr: String;
   ActionsCount, MailCount, ScreenCount, LineCount, boincAccountsCount, i: Integer;
   sPrefix, TempName: String;
-  TempBuffer: array[0..MAX_PATH] of Char;
+  TempBuffer: array[0..MAX_PATH] of WideChar;
+  WideDir, WideTemp, WideTarget: UnicodeString;
   MoveFlags: DWORD;
   AddressNumber: Integer;
   AddressKey: String;
@@ -1097,6 +1163,7 @@ begin
 
   initfile.WriteInteger('General Settings', 'SettingsFormPosHeight', SettingsFormPosHeight);
   initfile.WriteInteger('General Settings', 'SettingsFormPosWidth', SettingsFormPosWidth);
+  initfile.WriteInteger('General Settings', 'SetupNameLayoutVersion', 1);
 
   initfile.WriteInteger('General Settings', 'EditFormPosHeight', EditFormPosHeight);
   initfile.WriteInteger('General Settings', 'EditFormPosWidth', EditFormPosWidth);
@@ -1104,6 +1171,16 @@ begin
   initfile.WriteString('General Settings', 'SkinPath', sSkinPath);
   initfile.WriteInteger('General Settings', 'LastTab', LastTabIndex);
   initfile.WriteInteger('General Settings', 'LastMainTab', LastMainTabIndex);
+  initfile.WriteString('General Settings', 'LastMainTabName', LastMainTabName);
+  initfile.WriteInteger('Screen Filter', 'Status', ScreenFilter.Status);
+  initfile.WriteInteger('Screen Filter', 'Content', ScreenFilter.Content);
+  initfile.WriteInteger('Screen Filter', 'Theme', ScreenFilter.Theme);
+  initfile.WriteString('Screen Filter', 'Name', ScreenFilter.NameQuery);
+  for ScreenCount := 1 to MaxThemes do
+    if ThemeNames[ScreenCount] <> '' then
+      initfile.WriteString('Theme Names', Format('Theme%.2d', [ScreenCount]), ThemeNames[ScreenCount])
+    else initfile.DeleteKey('Theme Names', Format('Theme%.2d', [ScreenCount]));
+  initfile.WriteBool('General Settings', 'AutoConfigBackup', AutoConfigBackup);
   initfile.WriteString('General Settings', 'TrayIcon', sTrayIcon);
 
   initfile.WriteInteger('Communication Settings', 'Baudrate', baudrate);
@@ -1134,7 +1211,12 @@ begin
   for ScreenCount := 1 to MaxScreens do
   begin
     sScreen := 'Screen ' + Format('%.2u', [ScreenCount], localeFormat);
-    initfile.WriteBool(sScreen, 'Enabled', screen[ScreenCount].settings.enabled);
+    if screen[ScreenCount].Name <> '' then initfile.WriteString(sScreen, 'Name', screen[ScreenCount].Name)
+    else initfile.DeleteKey(sScreen, 'Name');
+    if ExternalScreenOverride[ScreenCount] and
+       (screen[ScreenCount].settings.enabled = ExternalScreenApplied[ScreenCount]) then
+      initfile.WriteBool(sScreen, 'Enabled', ExternalScreenOriginal[ScreenCount])
+    else initfile.WriteBool(sScreen, 'Enabled', screen[ScreenCount].settings.enabled);
     initFile.WriteInteger(sScreen, 'Theme', screen[ScreenCount].settings.theme + 1);
     initFile.WriteInteger(sScreen, 'ShowTime', screen[ScreenCount].settings.showTime);
     initfile.WriteBool(sScreen, 'Sticky', screen[ScreenCount].settings.bSticky);
@@ -1222,6 +1304,8 @@ begin
   initFile.WriteBool('General Settings', 'CheckUpdates', checkUpdates);
 
   initFile.WriteInteger('General Settings', 'ColorOption', colorOption);
+  initFile.WriteBool('General Settings', 'ShutdownBacklightOff', ShutdownBacklightOff);
+  initFile.WriteBool('General Settings', 'ShutdownClearDisplay', ShutdownClearDisplay);
   initFile.WriteBool('General Settings', 'HideOnStartup', bHideOnStartup);
   initFile.WriteBool('General Settings', 'AutoStart', bAutoStart);
   initFile.WriteBool('General Settings', 'AutoStartHidden', bAutoStartHide);
@@ -1305,6 +1389,19 @@ begin
   end;
   
   initFile.WriteBool('General Settings', 'EnableRemoteSend', EnableRemoteSend);
+  initFile.WriteInteger('Remote Display', 'Role', MirrorRole);
+  initFile.WriteInteger('Remote Display', 'Port', MirrorPort);
+  initFile.WriteString('Remote Display', 'Name', MirrorName);
+  initFile.WriteBool('Remote Display', 'LocalOnly', MirrorLocalOnly);
+  initFile.WriteBool('Remote Display', 'FallbackToLocal', MirrorFallback);
+  initFile.WriteBool('External Application Control', 'Enabled', DirectEnabled);
+  initFile.WriteBool('External Application Control', 'AllowScreens', ExternalScreens);
+  initFile.WriteBool('External Application Control', 'AllowThemes', ExternalThemes);
+  initFile.WriteBool('External Application Control', 'SaveScreens', ExternalPersist);
+  initFile.WriteBool('External Application JSON', 'Enabled', JsonEnabled);
+  initFile.WriteBool('External Application JSON', 'AllowScreens', JsonScreens);
+  initFile.WriteBool('External Application JSON', 'AllowThemes', JsonThemes);
+  initFile.WriteBool('External Application JSON', 'SaveScreens', JsonPersist);
   initFile.WriteString('General Settings', 'RemoteSendBindIP', RemoteSendBindIP);
   initFile.WriteString('General Settings', 'RemoteSendPort', RemoteSendPort);
   initFile.WriteString('General Settings', 'RemoteSendPassword', RemoteSendPassword);
@@ -1379,6 +1476,7 @@ begin
   initfile.WriteBool('General Settings', 'OneBySixteenFixup', OneBySixteenFixup);
   initfile.WriteBool('General Settings', 'ShowLegacyLoader', ShowLegacyLoader);
   initfile.WriteString('Plugin Execution', 'DirectPlugins', DirectPluginNames);
+  FPluginSettings.SaveToIni(initfile);
   initfile.WriteBool('General Settings', 'Snapping', Snapping);
   initfile.WriteInteger('General Settings', 'ExceptionOption', ExceptionOption);
   initFile.WriteString('General Settings', 'ExceptionText', ExceptionText);
@@ -1389,15 +1487,18 @@ begin
   initfile.WriteString('Plugin Demo Colors', 'demoColE', ColorToString(demoColE));
   initfile.WriteString('Plugin Demo Colors', 'demoColF', ColorToString(demoColF));
 
-  if Windows.GetTempFileName(PChar(ExtractFileDir(sFileName)), 'lcd', 0, TempBuffer) = 0 then
+  WideDir := UTF8Decode(ExtractFileDir(sFileName));
+  if Windows.GetTempFileNameW(PWideChar(WideDir), 'lcd', 0, @TempBuffer[0]) = 0 then
     RaiseLastOSError;
-  TempName := StrPas(TempBuffer);
+  WideTemp := PWideChar(@TempBuffer[0]);
+  TempName := UTF8Encode(WideTemp);
   initfile.Rename(TempName, False);
   initfile.UpdateFile;
   MoveFlags := ConfigMoveWriteThrough;
   if ReplaceExisting then
     MoveFlags := MoveFlags or MOVEFILE_REPLACE_EXISTING;
-  if not MoveFileEx(PChar(TempName), PChar(sFileName), MoveFlags) then
+  WideTarget := UTF8Decode(sFileName);
+  if not MoveFileExW(PWideChar(WideTemp), PWideChar(WideTarget), MoveFlags) then
     RaiseLastOSError;
   finally
     initfile.Free;

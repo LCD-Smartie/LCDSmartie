@@ -1,0 +1,13 @@
+{
+  "Lines": {
+    "1": "Hello from JSON",
+    "2": "$Time(ss)"
+  },
+  "Status": {
+    "Command": 0
+  },
+  "Control": {
+    "Screen": "",
+    "Theme": 0
+  }
+}

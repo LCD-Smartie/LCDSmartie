@@ -73,13 +73,13 @@
     </General>
     <VersionInfo>
       <UseVersionInfo Value="True"/>
-      <AutoIncrementBuild Value="True"/>
+      <AutoIncrementBuild Value="False"/>
       <MajorVersionNr Value="5"/>
-      <MinorVersionNr Value="6"/>
-      <RevisionNr Value="3"/>
-      <BuildNr Value="1"/>
+      <MinorVersionNr Value="7"/>
+      <RevisionNr Value="4"/>
+      <BuildNr Value="198"/>
       <CharSet Value="04B0"/>
-      <StringTable CompanyName="LCD Smartie Team" FileDescription="LCD Smartie Main Program" InternalName="LCDSmartie.exe"/>
+      <StringTable CompanyName="LCD Smartie Team" FileDescription="LCD Smartie Main Program" InternalName="LCDSmartie.exe" ProductVersion="5.7.4.198"/>
     </VersionInfo>
     <BuildModes Count="4">
       <Item1 Name="32 bit Debug" Default="True"/>

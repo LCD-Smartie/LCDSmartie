@@ -10,4 +10,8 @@ Counter: $dll(SmartieV2Managed,4,,)
 Runtime: $dll(SmartieV2Managed,20,,)
 Change case: $dll(SmartieV2Managed,5,LCD Smartie,upper)
 Repeat indicator: $dll(SmartieV2Managed,6,true,2)
+Settings value: $dll(SmartieV2Managed,7,,)
 [[END]]
+
+Default mode: $dll(SmartieV2Managed,8,,)
+Override mode: $dll(SmartieV2Managed,8,upper,)

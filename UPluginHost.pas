@@ -4,7 +4,7 @@ unit UPluginHost;
 
 interface
 
-uses Classes, SysUtils, Windows, SyncObjs, UPluginDescription;
+uses Classes, SysUtils, Windows, SyncObjs, UPluginDescription, UPluginSettings;
 
 const
   PluginProtocolVersion = 2;
@@ -18,6 +18,8 @@ const
   PluginHealth = 6;
   PluginFunctions = 7;
   PluginDescription = 8;
+  PluginSettings = 9;
+  PluginConfigure = 10;
 
 type
   TPluginSupportProbe = record
@@ -35,6 +37,7 @@ type
 
   TNativeFunction = function(A, B: PChar): PChar; stdcall;
   TNativeMetadata = function: PChar; stdcall;
+  TNativeConfigure = function(Value: PChar): PChar; stdcall;
   TNativeLifecycle = procedure; stdcall;
 
   TPluginSession = class
@@ -52,12 +55,18 @@ type
     FLog: TStrings;
     FModule: HMODULE;
     FFunctions: array[1..PluginMaxFunctions] of TNativeFunction;
-    FInfo, FDemo, FDescription: TNativeMetadata;
+    FInfo, FDemo, FDescription, FSettingsMethod: TNativeMetadata;
+    FConfigureMethod: TNativeConfigure;
     FFini: TNativeLifecycle;
     FInitialized: Boolean;
     FDescriptions: TPluginFunctionDescriptions;
     FDescriptionKnown: Boolean;
     FDescriptionGeneration: DWORD;
+    FSettingsStore: TPluginSettingsStore;
+    FSettingDefinitions: TPluginSettingDefinitions;
+    FConfigurationError: String;
+    procedure InitializeSettings;
+    function SettingsRequest(Operation: DWORD; const Payload: String; out Reply: String): Boolean;
     function EnsureDescriptions(AllowLoad, Refresh: Boolean): Boolean;
     procedure Log(const MessageText: String);
     procedure Failed(const ErrorText: String);
@@ -70,7 +79,8 @@ type
       out Value: String): Boolean;
     function EnsureReady: Boolean;
   public
-    constructor Create(const AName, APath: String; ShowConsole, Direct: Boolean; ALog: TStrings);
+    constructor Create(const AName, APath: String; ShowConsole, Direct: Boolean; ALog: TStrings;
+      SettingsStore: TPluginSettingsStore = nil);
     destructor Destroy; override;
     function Execute(Operation, FunctionId: DWORD; const A, B: String;
       ExpectedGeneration: DWORD = 0): String;
@@ -92,18 +102,27 @@ type
     FLog: TStringList;
     FLock: TCriticalSection;
     FDirectory: String;
+    FSettingsStore: TPluginSettingsStore;
+    FSaveSettings: TPluginSettingsSave;
     function GetSession(Index: Integer): TPluginSession;
   public
-    constructor Create(const DirectoryName: String);
+    constructor Create(const DirectoryName: String; SettingsStore: TPluginSettingsStore = nil;
+      SaveSettings: TPluginSettingsSave = nil);
     destructor Destroy; override;
     function Find(const Name: String; ShowConsole, Direct: Boolean): Integer;
     function Execute(Index: Integer; Operation, FunctionId: DWORD; const A, B: String;
       ExpectedGeneration: DWORD = 0): String;
+    function GetSettings(Index: Integer; out Definitions: TPluginSettingDefinitions;
+      out Values: TPluginSettingValues; out Warning: String): Boolean;
+    function ApplySettings(Index: Integer; const Values: TPluginSettingValues;
+      out ErrorText: String): Boolean;
+    function TryCachedDescriptions(const Name: String; out Descriptions: TPluginFunctionDescriptions): Boolean;
     function DescribeFunctions(Index: Integer; Refresh: Boolean;
       out Descriptions: TPluginFunctionDescriptions): Boolean;
     function ResolveAlias(Index: Integer; const Alias: String; AllowLoad: Boolean;
       out FunctionId: Integer; out Generation: DWORD; out ErrorText: String): Boolean;
     function Status(const Name: String): String;
+    function TryStatusSnapshot(Values: TStrings): Boolean;
     function Diagnostics: String;
     procedure Restart(Index: Integer; Direct: Boolean);
     procedure Shutdown;
@@ -263,7 +282,8 @@ begin
   SetString(Result, Value, Count);
 end;
 
-constructor TPluginSession.Create(const AName, APath: String; ShowConsole, Direct: Boolean; ALog: TStrings);
+constructor TPluginSession.Create(const AName, APath: String; ShowConsole, Direct: Boolean; ALog: TStrings;
+  SettingsStore: TPluginSettingsStore);
 begin
   inherited Create;
   FName := AName;
@@ -271,6 +291,7 @@ begin
   FShowConsole := ShowConsole;
   FDirect := Direct and not IsModernManagedPlugin(FPath);
   FLog := ALog;
+  FSettingsStore := SettingsStore;
   FInterval := 300;
 end;
 
@@ -315,6 +336,8 @@ begin
   FReady := False;
   FDescriptions := nil;
   FDescriptionKnown := False;
+  FSettingDefinitions := nil;
+  FConfigurationError := '';
   if FProcess <> 0 then
   begin
     if WaitForSingleObject(FProcess, 0) = WAIT_TIMEOUT then
@@ -538,6 +561,8 @@ begin
   FInfo := TNativeMetadata(NativeExport(FModule, 'SmartieInfo', 0));
   FDemo := TNativeMetadata(NativeExport(FModule, 'SmartieDemo', 0));
   FDescription := TNativeMetadata(NativeExport(FModule, 'SmartieDescribe', 0));
+  FSettingsMethod := TNativeMetadata(NativeExport(FModule, 'SmartieSettings', 0));
+  FConfigureMethod := TNativeConfigure(NativeExport(FModule, 'SmartieConfigure', 4));
   IntervalFunc := TMinRefresh(NativeExport(FModule, 'GetMinRefreshInterval', 0));
   if Assigned(Init) then Init();
   FInitialized := True;
@@ -569,6 +594,8 @@ begin
   FInfo := nil;
   FDemo := nil;
   FDescription := nil;
+  FSettingsMethod := nil;
+  FConfigureMethod := nil;
   FFini := nil;
 end;
 
@@ -581,9 +608,62 @@ begin
   try
     if not FileExistsUTF8(FPath) then raise Exception.Create('Plugin file not found');
     if FDirect then LoadDirect else StartHost;
+    InitializeSettings;
     FLastError := '';
     Result := True;
   except on E: Exception do Failed(E.Message); end;
+end;
+
+// Do not log or persist the JSON sent to a plugin. The normal worker timeout
+// still applies, and the optional settings operations do not alter protocol 2.
+function TPluginSession.SettingsRequest(Operation: DWORD; const Payload: String;
+  out Reply: String): Boolean;
+begin
+  Reply := '';
+  if Length(Payload) >= PluginCapacity then Exit(False);
+  if FDirect then
+  begin
+    if not Assigned(FSettingsMethod) or not Assigned(FConfigureMethod) then
+      Exit(Operation = PluginSettings);
+    if Operation = PluginSettings then Reply := CopyNativeResult(FSettingsMethod())
+    else Reply := CopyNativeResult(FConfigureMethod(PChar(Payload)));
+    Exit(True);
+  end;
+  Result := Request(Operation, 0, Payload, '', 4000, Reply);
+  if (Operation = PluginConfigure) and Assigned(FShared) then
+  begin
+    FillChar(FShared^.First, SizeOf(FShared^.First), 0);
+    FillChar(FShared^.Reply, SizeOf(FShared^.Reply), 0);
+  end;
+end;
+
+procedure TPluginSession.InitializeSettings;
+var Reply, Warning, ErrorText, Payload: String; Values: TPluginSettingValues;
+begin
+  FSettingDefinitions := nil;
+  FConfigurationError := '';
+  if not SettingsRequest(PluginSettings, '', Reply) then
+  begin
+    if not Alive then raise Exception.Create('Plugin settings discovery failed');
+    Exit; // Previous workers do not implement this optional request.
+  end;
+  if Reply = '' then Exit;
+  if IsPluginDiagnostic(Reply) or not ParsePluginSettings(Reply, FSettingDefinitions) then
+  begin Log('Optional plugin settings description is invalid'); Exit; end;
+  if Assigned(FSettingsStore) then FSettingsStore.ReadValues(FName, FSettingDefinitions, Values, Warning)
+  else
+  begin Values := DefaultPluginSettings(FSettingDefinitions); Warning := ''; end;
+  if Warning <> '' then begin FConfigurationError := Warning; Exit; end;
+  if not ValidatePluginSettings(FSettingDefinitions, Values, ErrorText) then
+  begin FConfigurationError := ErrorText; Exit; end;
+  Payload := PluginSettingsJSON(Values);
+  if not SettingsRequest(PluginConfigure, Payload, Reply) then
+  begin
+    if not Alive then raise Exception.Create('Plugin settings application failed');
+    FConfigurationError := 'Plugin settings could not be applied.';
+  end
+  else if Reply <> '' then FConfigurationError := SafeConfigurationError(FSettingDefinitions, Reply);
+  if FConfigurationError <> '' then Log('Plugin settings need attention');
 end;
 
 function TPluginSession.EnsureDescriptions(AllowLoad, Refresh: Boolean): Boolean;
@@ -629,6 +709,8 @@ begin
     PluginDescription: Context := 'SmartieDescribe';
   else Context := 'request'; end;
   if not EnsureReady then Exit('[Dll: ' + FName + ': ' + FLastError + ']');
+  if (Operation = PluginCall) and (FConfigurationError <> '') then
+    Exit('[Dll: Plugin settings: ' + FConfigurationError + ']');
   // A named function was resolved for a particular worker generation. If the
   // worker restarted before invocation, never call a possibly different ID.
   if (ExpectedGeneration <> 0) and (FGeneration <> ExpectedGeneration) then
@@ -735,7 +817,8 @@ begin
   if Alive then
   begin
     Result := 'Ready';
-    if FLastError <> '' then Result := Result + ' | Last error: ' + FLastError;
+    if FConfigurationError <> '' then Result := Result + ' | Last error: Plugin settings: ' + FConfigurationError
+    else if FLastError <> '' then Result := Result + ' | Last error: ' + FLastError;
   end
   else if FLastError <> '' then Result := 'Unavailable: ' + FLastError
   else Result := 'Not loaded';
@@ -749,10 +832,13 @@ begin
     Result := Result + ' | Retry in ' + IntToStr((FNextRetry - Tick + 999) div 1000) + ' s';
 end;
 
-constructor TPluginManager.Create(const DirectoryName: String);
+constructor TPluginManager.Create(const DirectoryName: String; SettingsStore: TPluginSettingsStore;
+  SaveSettings: TPluginSettingsSave);
 begin
   inherited Create;
   FDirectory := IncludeTrailingPathDelimiter(DirectoryName);
+  FSettingsStore := SettingsStore;
+  FSaveSettings := SaveSettings;
   FItems := TList.Create;
   FLog := TStringList.Create;
   FLock := TCriticalSection.Create;
@@ -784,9 +870,13 @@ begin
     for I := 0 to FItems.Count - 1 do
     begin
       Session := GetSession(I);
-      if SameText(Session.Name, Canonical) then Exit(I);
+      if SameText(Session.Name, Canonical) then
+      begin
+        Session.FShowConsole := ShowConsole;
+        Exit(I);
+      end;
     end;
-    Result := FItems.Add(TPluginSession.Create(Canonical, FDirectory + Canonical, ShowConsole, Direct, FLog));
+    Result := FItems.Add(TPluginSession.Create(Canonical, FDirectory + Canonical, ShowConsole, Direct, FLog, FSettingsStore));
   finally FLock.Leave; end;
 end;
 
@@ -799,6 +889,104 @@ begin
     Session := GetSession(Index);
     if Session = nil then Result := '[Dll: Plugin could not be loaded]'
     else Result := Session.Execute(Operation, FunctionId, A, B, ExpectedGeneration);
+  finally FLock.Leave; end;
+end;
+
+function TPluginManager.GetSettings(Index: Integer; out Definitions: TPluginSettingDefinitions;
+  out Values: TPluginSettingValues; out Warning: String): Boolean;
+var Session: TPluginSession;
+begin
+  Definitions := nil;
+  Values := nil;
+  Warning := '';
+  Result := False;
+  FLock.Enter;
+  try
+    Session := GetSession(Index);
+    if not Assigned(Session) or not Session.EnsureReady then Exit;
+    Definitions := Session.FSettingDefinitions;
+    if Length(Definitions) = 0 then Exit;
+    if Assigned(FSettingsStore) then
+      FSettingsStore.ReadValues(Session.Name, Definitions, Values, Warning)
+    else Values := DefaultPluginSettings(Definitions);
+    if Warning = '' then Warning := Session.FConfigurationError;
+    Result := True;
+  finally FLock.Leave; end;
+end;
+
+function TPluginManager.ApplySettings(Index: Integer; const Values: TPluginSettingValues;
+  out ErrorText: String): Boolean;
+var Session: TPluginSession; Previous, Candidate: TStringList; Payload, Reply: String;
+    Accepted, StoreChanged: Boolean;
+begin
+  Result := False;
+  ErrorText := 'Plugin settings are unavailable.';
+  Previous := nil;
+  Candidate := nil;
+  FLock.Enter;
+  try
+    Session := GetSession(Index);
+    if not Assigned(Session) or not Assigned(FSettingsStore) or not Session.EnsureReady then Exit;
+    if Length(Session.FSettingDefinitions) = 0 then Exit;
+    if not ValidatePluginSettings(Session.FSettingDefinitions, Values, ErrorText) then Exit;
+    Payload := PluginSettingsJSON(Values);
+    // Encode and protect secrets before changing the live plugin. Keep the
+    // old persisted values until both configuration and saving succeed.
+    StoreChanged := False;
+    try
+      Previous := FSettingsStore.Snapshot(Session.Name);
+      Candidate := FSettingsStore.PrepareUpdate(Session.Name, Session.FSettingDefinitions, Values);
+      Accepted := Session.SettingsRequest(PluginConfigure, Payload, Reply);
+      if not Accepted or (Reply <> '') then
+      begin
+        if not Accepted then ErrorText := 'Plugin settings request failed.'
+        else ErrorText := SafeConfigurationError(Session.FSettingDefinitions, Reply);
+        Session.Restart(Session.Direct);
+        Exit;
+      end;
+      FSettingsStore.Replace(Session.Name, Candidate);
+      StoreChanged := True;
+      if Assigned(FSaveSettings) then FSaveSettings();
+      Session.FConfigurationError := '';
+      Session.FDescriptionKnown := False;
+      Session.FDescriptions := nil;
+      Inc(Session.FGeneration);
+      Session.Log('Plugin settings saved and applied');
+      ErrorText := '';
+      Result := True;
+    except
+      on E: Exception do
+      begin
+        if StoreChanged then FSettingsStore.Replace(Session.Name, Previous);
+        Session.Restart(Session.Direct);
+        ErrorText := 'Plugin settings could not be saved or applied. Previous settings retained.';
+      end;
+    end;
+  finally
+    Previous.Free;
+    Candidate.Free;
+    FLock.Leave;
+  end;
+end;
+
+function TPluginManager.TryCachedDescriptions(const Name: String;
+  out Descriptions: TPluginFunctionDescriptions): Boolean;
+var I: Integer; Session: TPluginSession; Canonical: String;
+begin
+  Result := False;
+  Descriptions := nil;
+  Canonical := NormalizePluginName(Name);
+  if not FLock.TryEnter then Exit;
+  try
+    for I := 0 to FItems.Count - 1 do
+    begin
+      Session := GetSession(I);
+      if Assigned(Session) and SameText(Session.Name, Canonical) then
+      begin
+        Descriptions := Copy(Session.FDescriptions);
+        Exit(Length(Descriptions) > 0);
+      end;
+    end;
   finally FLock.Leave; end;
 end;
 
@@ -857,6 +1045,18 @@ begin
   try
     for I := 0 to FItems.Count - 1 do
       if SameText(GetSession(I).Name, Canonical) then Exit(GetSession(I).StatusText);
+  finally FLock.Leave; end;
+end;
+
+function TPluginManager.TryStatusSnapshot(Values: TStrings): Boolean;
+var I: Integer;
+begin
+  Values.Clear;
+  Result := FLock.TryEnter;
+  if not Result then Exit;
+  try
+    for I := 0 to FItems.Count - 1 do
+      Values.Values[GetSession(I).Name] := GetSession(I).StatusText;
   finally FLock.Leave; end;
 end;
 

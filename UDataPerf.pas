@@ -129,6 +129,7 @@ begin
   try Readings := FReadings; Published := FPublishedSettings; finally fDataLock.Leave; end;
   while StartPos > 0 do
   begin
+    CheckScreenEvaluation(Line, '$Perf');
     EndPos := PosEx(')', Line, StartPos + 6);
     if EndPos = 0 then Break;
     Key := Trim(Copy(Line, StartPos + 6, EndPos - StartPos - 6));

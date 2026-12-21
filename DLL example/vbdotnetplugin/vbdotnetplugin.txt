@@ -9,4 +9,5 @@ Add: $dll(vbdotnetplugin,2,12.5,7.5)
 Heart: $dll(vbdotnetplugin,3,,)
 Counter: $dll(vbdotnetplugin,4,,)
 Runtime: $dll(vbdotnetplugin,20,,)
+Settings value: $dll(vbdotnetplugin,7,,)
 [[END]]

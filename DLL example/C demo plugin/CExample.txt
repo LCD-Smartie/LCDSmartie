@@ -9,4 +9,5 @@ Add: $dll(CExample,2,12.5,7.5)
 Heart: $dll(CExample,3,,)
 Counter: $dll(CExample,4,,)
 Runtime: $dll(CExample,20,,)
+Settings value: $dll(CExample,7,,)
 [[END]]

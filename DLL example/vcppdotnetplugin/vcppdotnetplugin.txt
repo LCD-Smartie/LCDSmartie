@@ -9,4 +9,5 @@ Add: $dll(vcppdotnetplugin,2,12.5,7.5)
 Heart: $dll(vcppdotnetplugin,3,,)
 Counter: $dll(vcppdotnetplugin,4,,)
 Runtime: $dll(vcppdotnetplugin,20,,)
+Settings value: $dll(vcppdotnetplugin,7,,)
 [[END]]

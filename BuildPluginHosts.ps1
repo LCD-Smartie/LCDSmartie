@@ -5,16 +5,17 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
-$versionMatch = [regex]::Match((Get-Content (Join-Path $root 'UConfig.pas') -Raw), 'Limbo Dev Edition\s+(\d+)')
-if (-not $versionMatch.Success) { throw 'Cannot determine the Limbo build number.' }
-$buildNumber = [int]$versionMatch.Groups[1].Value
+[xml]$project = Get-Content (Join-Path $root 'LCDSmartie.lpi') -Raw
+$productVersion = [version]$project.CONFIG.ProjectOptions.VersionInfo.StringTable.ProductVersion
+$buildNumber = $productVersion.Revision
+$productResourceVersion = $productVersion.ToString().Replace('.', ',')
 $componentVersion = "2.0.0.$buildNumber"
 function Write-VersionResource($Path, $Description, $OriginalFilename, $FileType) {
     @"
 #include <windows.h>
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION 2,0,0,$buildNumber
- PRODUCTVERSION 5,6,3,$buildNumber
+ PRODUCTVERSION $productResourceVersion
  FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
  FILEFLAGS 0
  FILEOS VOS_NT_WINDOWS32
@@ -29,8 +30,8 @@ BEGIN
    VALUE "FileDescription", "$Description\0"
    VALUE "FileVersion", "$componentVersion\0"
    VALUE "OriginalFilename", "$OriginalFilename\0"
-   VALUE "ProductName", "LCD Smartie - Limbo Dev Edition\0"
-   VALUE "ProductVersion", "5.6.3.$buildNumber\0"
+   VALUE "ProductName", "LCD Smartie\0"
+   VALUE "ProductVersion", "$productVersion\0"
   END
  END
  BLOCK "VarFileInfo"

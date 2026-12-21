@@ -61,8 +61,10 @@ function CacheScreenException(const Ex: String): String;
 function RenderCachedScreenValue(const Value: String): String;
 function IsPluginDiagnostic(const Value: String): Boolean;
 function BeginScreenErrorEvaluation: Boolean;
+procedure CheckScreenEvaluation(const Value: String; const Command: String = '');
 procedure EndScreenErrorEvaluation(var Value: String; KeepEscapes: Boolean = False);
 procedure RestoreScreenErrorLiterals(var Value: String);
+function EscapeScreenLiterals(const Value: String): String;
 procedure SetPreviewExceptionOptions(Option: Integer; const Text: String);
 procedure ClearPreviewExceptionOptions;
 procedure BeginActionDiagnosticCapture;
@@ -98,6 +100,9 @@ var
   i: Integer;
 begin
   num := 0;
+  if (iStart < 1) or (iStart > Length(sStr)) or (iSize < 1) or
+     (iSize > Length(sStr) - iStart + 1) then
+    raise EConvertError.Create('Invalid number');
   // skip space space
   while (iSize > 0) and (sStr[iStart] = ' ') do
   begin
@@ -112,7 +117,9 @@ begin
   begin
     if (sStr[i] < '0') or (sStr[i] > '9') then
       raise Exception.Create('invalid number: ' + MidStr(sStr,iStart,iSize));
-    num := num * 10 + Ord(sStr[i]) - Ord('0');
+    if num > (MaxInt - (Ord(sStr[i]) - Ord('0'))) div 10 then
+      raise EConvertError.Create('Number out of range');
+    num := num * 10 + (Ord(sStr[i]) - Ord('0'));
   end;
   Result := num;
 end;
@@ -167,31 +174,36 @@ function decodeArgs(const str: String; const funcName: String; maxargs: Cardinal
   var args: Array of String; var prefix: String; var postfix: String; var
   numArgs: Cardinal): Boolean;
 var
-  posParen, posFuncStart, posArgsStart, posArgsEnd, posComma, posComma2: Integer;
-  posTemp: Integer;
-  uiLevel: Cardinal;
-  iStrLen, ArgIndex: Integer;
+  posParen, posFuncStart, posArgsStart, posArgsEnd: Integer;
+  posTemp, argStart, uiLevel, iStrLen, ArgIndex: Integer;
+  capacity: Cardinal;
 begin
   Result := true;
   numArgs := 0;
   iStrLen := Length(str);
 
-  // For speed reasons this is instead of: posFuncStart = Pos(funcName + '(', str):
+  // Match only the complete function name followed by an opening bracket.
   posFuncStart := 0;
   repeat
     posFuncStart := PosEx(funcName, str, posFuncStart+1);
-    posParen := posFuncStart + length(funcName);
-    if (posFuncStart > 0) and
-       (posParen <= iStrLen) and
-       (str[posParen] = '(') then break;
-  until (posFuncStart = 0);
+    posParen := posFuncStart + Length(funcName);
+    if (posFuncStart > 0) and (posParen <= iStrLen) and
+       (str[posParen] = '(') then Break;
+  until posFuncStart = 0;
 
-  if (posFuncStart <> 0) then
+  if posFuncStart <> 0 then
   begin
-    posArgsStart := posFuncStart + length(funcName);
+    CheckScreenEvaluation(str, funcName);
+    for ArgIndex := Low(args) to High(args) do
+      args[ArgIndex] := '';
+    capacity := maxargs;
+    if capacity > Cardinal(Length(args)) then capacity := Length(args);
+    posArgsStart := posParen + 1;
+    prefix := Copy(str, 1, posFuncStart - 1);
+    postfix := '';
 
-    // find end of function and cope with nested brackets
-    posTemp := posArgsStart + 1;
+    // Find the matching closing bracket before splitting arguments.
+    posTemp := posArgsStart;
     uiLevel := 1;
     while (uiLevel > 0) and (posTemp <= iStrLen) do
     begin
@@ -201,67 +213,32 @@ begin
       end;
       Inc(posTemp);
     end;
+    if uiLevel <> 0 then Exit(True);
 
-    if uiLevel <> 0 then
-    begin
-      prefix := Copy(str, 1, posFuncStart - 1);
-      postfix := '';
-      for ArgIndex := Low(args) to High(args) do
-        args[ArgIndex] := '';
-      Exit(True);
-    end;
     posArgsEnd := posTemp - 1;
+    postfix := Copy(str, posTemp, MaxInt);
+    // Empty parentheses contain zero arguments. Never scan the outer bracket.
+    if (posArgsStart = posArgsEnd) or (capacity = 0) then Exit(True);
 
-    prefix := AnsiMidStr(str, 1, posFuncStart-1);
-    postfix := AnsiMidStr(str, posArgsEnd + 1, iStrLen-posArgsEnd + 1);
-
-    if (posArgsStart <> 0) and (posArgsEnd <> 0) then
+    argStart := posArgsStart;
+    uiLevel := 0;
+    for posTemp := posArgsStart to posArgsEnd - 1 do
     begin
-      Dec(posArgsEnd);
-
-      // between posArgsStart+1 and posArgsEnd  is now something like: '20,30,10'
-      posComma2 := posArgsStart;
-      repeat
-        // Find next comma ignoring those in brackets.
-        uiLevel := 0;
-        posComma := posComma2;
-        repeat
-          Inc(posComma);
-          case (str[posComma]) of
-          '(': Inc(uiLevel);
-          ')': Dec(uiLevel);
-          end;
-        until (posComma >= posArgsEnd)
-          or ((uiLevel = 0) and (str[posComma] = ','));
-
-        if (posComma >= posArgsEnd) then
-        begin
-          if (str[posComma] = ',') then
-          //cope with last parameter being empty
+      case str[posTemp] of
+        '(': Inc(uiLevel);
+        ')': Dec(uiLevel);
+        ',': if uiLevel = 0 then
           begin
-            args[numArgs] := AnsiMidStr(str, posComma2+1, posComma-(PosComma2+1));
+            args[numArgs] := Copy(str, argStart, posTemp - argStart);
             Inc(numArgs);
-
-            if (numArgs < maxArgs) then
-            begin
-              args[numArgs] := '';
-              Inc(numArgs);
-            end;
-          end
-          else
-          begin
-            args[numArgs] := AnsiMidStr(str, posComma2+1, posComma-PosComma2);
-            Inc(numArgs);
+            if numArgs = capacity then Exit(True);
+            argStart := posTemp + 1;
           end;
-        end
-        else
-        begin
-          args[numArgs] := AnsiMidStr(str, posComma2+1, PosComma-(PosComma2+1));
-          Inc(numArgs);
-        end;
-        posComma2 := posComma;
-      until (poscomma >= posArgsEnd) or (numArgs >= maxArgs);
+      end;
     end;
+    // Also retains a deliberately empty final argument after a comma.
+    args[numArgs] := Copy(str, argStart, posArgsEnd - argStart);
+    Inc(numArgs);
   end
   else Result := false;
 
@@ -486,7 +463,7 @@ var
   posTag, posTagEnd: Cardinal;
 begin
   //LMB: this is not the best place to add this, but I have to make it work quickly:
-  str := StringReplace(str,'&deg;',#176{'°'},[rfIgnoreCase,rfReplaceAll]);
+  str := StringReplace(str,'&deg;',#176{'ï¿½'},[rfIgnoreCase,rfReplaceAll]);
   //LMB: <br> may be used as a separator, so instead of discarding, replace with space
   str := StringReplace(str,'<br>',#32{space},[rfReplaceAll]);
 
@@ -495,7 +472,8 @@ begin
     if (posTag <> 0) then
     begin
       posTagEnd := posEx('>', str, posTag + 1);
-      if (posTagEnd <> 0) then Delete(str, posTag, posTagEnd-posTag + 1);
+      if posTagEnd = 0 then Break;
+      Delete(str, posTag, posTagEnd-posTag + 1);
     end;
 
   until (posTag = 0);
@@ -517,6 +495,9 @@ const
 
 threadvar
   ScreenErrorDepth: Integer;
+  ScreenEvaluationSteps: Integer;
+  ScreenEvaluationStarted: QWord;
+  LastEvaluationInput, LastEvaluationCommand: array[1..32] of String;
   PreviewExceptionOverride: Boolean;
   PreviewExceptionOption: Integer;
   PreviewExceptionText: String;
@@ -526,7 +507,36 @@ threadvar
 function BeginScreenErrorEvaluation: Boolean;
 begin
   Result := ScreenErrorDepth < 32;
-  if Result then Inc(ScreenErrorDepth);
+  if not Result then Exit;
+  if ScreenErrorDepth = 0 then
+  begin
+    ScreenEvaluationSteps := 0;
+    ScreenEvaluationStarted := GetTickCount64;
+  end;
+  Inc(ScreenErrorDepth);
+end;
+
+procedure CheckScreenEvaluation(const Value: String; const Command: String);
+begin
+  if ScreenErrorDepth = 0 then Exit;
+  if Length(Value) > 1048576 then
+    raise Exception.Create('Evaluation text exceeds 1 MiB');
+  if GetTickCount64 - ScreenEvaluationStarted >= 10000 then
+    raise Exception.Create('Evaluation time limit exceeded');
+  if Command = '' then Exit;
+  Inc(ScreenEvaluationSteps);
+  if ScreenEvaluationSteps > 1024 then
+    raise Exception.Create('Evaluation command limit exceeded');
+  if (LastEvaluationCommand[ScreenErrorDepth] = Command) and
+     (LastEvaluationInput[ScreenErrorDepth] = Value) then
+    raise Exception.Create('Repeated command made no progress: ' + Command);
+  LastEvaluationCommand[ScreenErrorDepth] := Command;
+  LastEvaluationInput[ScreenErrorDepth] := Value;
+end;
+
+function EscapeScreenLiterals(const Value: String): String;
+begin
+  Result := StringReplace(Value, '$', LiteralErrorDollar, [rfReplaceAll]);
 end;
 
 procedure RestoreScreenErrorLiterals(var Value: String);
@@ -536,6 +546,8 @@ end;
 
 procedure EndScreenErrorEvaluation(var Value: String; KeepEscapes: Boolean);
 begin
+  LastEvaluationInput[ScreenErrorDepth] := '';
+  LastEvaluationCommand[ScreenErrorDepth] := '';
   Dec(ScreenErrorDepth);
   if (ScreenErrorDepth = 0) and not KeepEscapes then RestoreScreenErrorLiterals(Value);
 end;

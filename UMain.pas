@@ -32,7 +32,7 @@ uses
   USetup, UConfig, ULCD, UData, UActionRules, lcdline, ULCDPreview, UExceptionLogger, IdComponent,
   IdCustomTCPServer, IdTCPServer, IdContext, IdSSL, IdSSLOpenSSL, SysUtils,
   IdGlobal, IdIOHandler, IdIOHandlerStack, IdSSLOpenSSLHeaders, Windows, math,
-  URLThread, stdctrls, LazFileUtils, dateutils, ComCtrls, ImgList, SHA1;
+  URLThread, stdctrls, LazFileUtils, dateutils, ComCtrls, ImgList, SHA1, UDirectControl, UExternalControl, UExternalJson, fpjson, URemoteDisplay;
 
   { TLCDSmartieDisplayForm }
 type
@@ -181,6 +181,25 @@ type
     FLastDisplayFrameError: String;
     FRemoteNeedsFrame: LongInt;
     FRemoteLastHeight: Integer;
+    FMirror: TRemoteDisplay;
+    FMirrorShowing, FMirrorSavedBacklight: Boolean;
+    FDirectPipe: TDirectPipe;
+    FDirectRegistry: TDirectRegistryControl;
+    FDirectRegistryLease, FDirectRegistryCommand: String;
+    FExternalScreenLast, FExternalThemeLast, FExternalFeedback, FExternalValuesLast: array[Boolean] of String;
+    FExternalThemeHeld, FExternalPreviousTheme: Integer;
+    FExternalSuppressedTheme: array[Boolean] of Integer;
+    FExternalReadScreens, FExternalReadThemes: array[Boolean] of Boolean;
+    FExternalThemeJson, FJsonPreviouslyEnabled: Boolean;
+    FDirectTimer: TTimer;
+    FDirectSettingsToken, FDirectLastStatus, FDirectLease: String;
+    FDirectReplies: TStringList;
+    FDirectLegacyAt, FDirectExpires: QWord;
+    FDirectActionSerial: Cardinal;
+    FDirectTemporary, FDirectHold, FDirectOverlay, FDirectPermanentHold, FDirectProcessing, FDirectDeferredSettings: Boolean;
+    FDirectReturnScreen, FDirectReturnTheme, FDirectReturnInterval: Integer;
+    FDirectReturnFrozen, FDirectReturnTimer: Boolean;
+    FDirectLines: TScreenText;
     LineRightScrollImages: Array[1..MaxLines] of TImage;
     LineLCDPanels: Array[1..MaxLines] of TLCDLineFrame;
     xLinePanels: Array[1..Maxlines] of TPanel;
@@ -191,7 +210,7 @@ type
     Oldline: Array[1..MaxLines] of String;
     Newline: Array[1..MaxLines] of String;
     LastLineLCD: array [1..MaxLines] of string;
-    tmpline: Array [1..MaxLines] of String;
+    tmpline: TScreenText;
     GuessArray: Array[1..MaxLines, 1..MaxCols] of Boolean;
     canflash: Boolean;
     bSavedEmulateLCD: boolean;
@@ -227,9 +246,24 @@ type
     ConfigFileName: String;
     ExplicitConfig: Boolean;
     BackupEligible: Boolean;
+    FRestoreRestartPath: String;
     RestartAsAdmin: boolean;
     IdTCPServer1: TIdTCPServer;
     scrollT: TDateTime;
+    procedure DirectTick(Sender: TObject);
+    procedure PollExternalControl(IsJson: Boolean);
+    procedure ReleaseExternalTheme(Restore: Boolean);
+    procedure UpdateExternalThemeCaption;
+    procedure HandleRegistryDirect(const CommandText: String);
+    function DirectReply(const ID, Status, Detail: String): String;
+    function HandleDirectRequest(const Text: String): String;
+    procedure BeginDirectTemporary(const ID: String; Duration: QWord);
+    procedure EndDirectTemporary(Redraw: Boolean);
+    procedure RememberDirectReply(const ID, Reply: String);
+    procedure StopDirectControl;
+    procedure DirectSelectScreen(Screen, Theme: Integer; Hold: Boolean);
+    function DirectFrameStatus: String;
+    procedure ExecuteDirectAction(const Command: String; Number, Duration: Integer);
     function DoGuess(line: Integer): Integer;
     procedure freeze();
     procedure DoGPO(const ftemp1, ftemp2: Integer);
@@ -246,6 +280,8 @@ type
     procedure SendRemoteRow(Row: Integer; const Text: String);
     procedure FlushRemoteDisplay;
     procedure BeginDisplayShutdown;
+    function RenderMirror: Boolean;
+    procedure ReleaseMirrorDisplay;
     procedure ProcessAction(bDoAction: Boolean; sAction: String; ActionIndex: integer);
     procedure LogActionEvent(Rule: Integer; const EventText, DetailText, CommandText: String; TextColor: TColor);
     function ActionLogMatches(const Entry: TActionLogEntry): Boolean;
@@ -264,6 +300,7 @@ type
     function LoadSkinAsset(Target: TImage; const BaseName: String; UseSkin: Boolean = True): Boolean;
     procedure AssignSkinPicture(Target: TImage; Source: TPicture; NativeScale: Integer);
     procedure UpdateDisplayCaption;
+    procedure UpdateSkinTitleBar;
     procedure InitLCD();
     procedure FiniLCD(WriteShutdownMessage : boolean);
     procedure ResizeHeight;
@@ -303,19 +340,34 @@ type
     procedure backlit(iOn: Integer = -1);
     procedure DoFullDisplayDraw;
     procedure RefreshAppliedScreen;
+    procedure ApplyMirrorSettings;
+    procedure RenewMirrorCode;
+    function MirrorStatus: TJSONObject;
     procedure UpdateMainWindowLayout(UseSavedPosition: Boolean = False);
     procedure UpdateTimersState(InSetupState : boolean);
     procedure ChangeScreen(scr: Integer);
+    procedure RespectManualScreenTheme(Screen: Integer);
     procedure ResetScrollPositions;
-    procedure SetupAutoStart;
+    procedure SetupAutoStart(CleanupOther: Boolean = False);
     procedure ReInitLCD();
     procedure ReconcileActionOrder(const PreviousRules: TActionRuleArray);
     procedure EnableActionLogDuringSetup;
+    procedure RestoreActiveConfig(const Source: String);
+    procedure MarkConfigApplied;
+    destructor Destroy; override;
+    procedure ApplyDirectSettings;
+    function DirectEndpoint: String;
+    function DirectStatusText: String;
+    function DirectTestRequest(const Text: String): String;
     procedure customchar(fline: String);
     //function ProcessTimer(AWnd: HWND; AMsg: UINT; AIDEvent: UINT_PTR; ATicks: DWORD): uint;
     property ShowTrueLCD : boolean write AssignOnscreenDisplay;
   end;
 
+  function ConfigBackupDirectory(const FileName: String): String;
+  procedure ListConfigBackups(const BackupDir: String; Files: TStringList);
+  function ValidConfigBackup(const FileName: String; out ErrorText: String): Boolean;
+  procedure BackUpConfig(const FileName: String; Manual: Boolean = False);
   function GetFmtFileVersion(const FileName: String = '';  const Fmt: String = '%d.%d.%d.%d'): String;
 var
   LCDSmartieDisplayForm: TLCDSmartieDisplayForm;
@@ -327,7 +379,7 @@ implementation
 {$ENDIF}
 uses
   Dialogs, ShellAPI, mmsystem, StrUtils,
-  UCredits, ULCD_DLL, UUtils, lazutf8,
+  UCredits, ULCD_DLL, UUtils, lazutf8, jsonparser,
   InterfaceBase, Win32Int, ComObj, UWindowPlacement, UNetworkAdapters, Types;
 
 // power broadcast message handler
@@ -502,6 +554,16 @@ begin
   Files.Sort;
 end;
 
+function ValidConfigBackup(const FileName: String; out ErrorText: String): Boolean;
+var Candidate: TConfig;
+begin
+  Candidate := TConfig.Create(FileName);
+  try
+    Result := Candidate.Load;
+    ErrorText := Candidate.LoadError;
+  finally Candidate.Free; end;
+end;
+
 function LatestValidConfigBackup(const BackupDir: String): String;
 var
   Files: TStringList;
@@ -527,7 +589,7 @@ begin
   end;
 end;
 
-procedure RestoreConfigFile(const Source, Destination: String);
+procedure RestoreConfigFile(const Source, Destination: String; PreserveSuffix: String = '.damaged-');
 var
   TempBuffer: array[0..MAX_PATH] of Char;
   TempName, DamagedName: String;
@@ -557,7 +619,7 @@ begin
     begin
       if CreateGUID(BackupID) <> 0 then
         raise EInOutError.Create('Could not allocate a name for the damaged configuration.');
-      DamagedName := Destination + '.damaged-' + GUIDToString(BackupID);
+      DamagedName := Destination + PreserveSuffix + GUIDToString(BackupID);
       if not CopyFile(PChar(Destination), PChar(DamagedName), True) then
         RaiseLastOSError;
       MoveFlags := MoveFlags or MOVEFILE_REPLACE_EXISTING;
@@ -629,11 +691,12 @@ begin
   end;
 end;
 
-procedure BackUpConfig(const FileName: String);
+procedure BackUpConfig(const FileName: String; Manual: Boolean);
 var
-  BackupDir, Destination, TempName: String;
+  BackupDir, Destination, TempName, ErrorText, Kind: String;
   BackupID: TGUID;
   Files: TStringList;
+  I: Integer;
 begin
   BackupDir := IncludeTrailingPathDelimiter(ConfigBackupDirectory(FileName));
   if not ForceDirectories(BackupDir) then
@@ -641,21 +704,27 @@ begin
 
   if CreateGUID(BackupID) <> 0 then
     raise EInOutError.Create('Could not allocate a configuration backup name.');
+  if Manual then Kind := '_manual_' else Kind := '_';
   Destination := BackupDir + FormatDateTime('yyyymmdd"-"hhnnss"-"zzz',
-    LocalTimeToUniversal(Now)) + '_' + GUIDToString(BackupID) + '.ini';
+    LocalTimeToUniversal(Now)) + Kind + GUIDToString(BackupID) + '.ini';
   TempName := Destination + '.tmp';
   try
     if not CopyFile(PChar(FileName), PChar(TempName), True) then
       RaiseLastOSError;
+    if not ValidConfigBackup(TempName, ErrorText) then
+      raise EInOutError.Create('Cannot back up an invalid configuration: ' + ErrorText);
     if not MoveFileEx(PChar(TempName), PChar(Destination), ConfigMoveWriteThrough) then
       RaiseLastOSError;
   finally
     SysUtils.DeleteFile(TempName);
   end;
 
+  if Manual then Exit;
   Files := TStringList.Create;
   try
     ListConfigBackups(BackupDir, Files);
+    for I := Files.Count - 1 downto 0 do
+      if Pos('_manual_', Files[I]) > 0 then Files.Delete(I);
     while Files.Count > 10 do
     begin
       if not SysUtils.DeleteFile(BackupDir + Files[0]) then
@@ -724,7 +793,6 @@ var
   end;
 begin
   StartTime := now;
-  ExceptionLogger1.AddExtraInfo('Development build', LimboDevEdition);
   // this to fix/work around a problem with lazarus and exceptions not being dealt with properly in DLLs
   SetExceptionMask([exInvalidOp, exDenormalized, exZeroDivide, exOverflow, exUnderflow, exPrecision]);
 
@@ -1054,6 +1122,7 @@ begin
   InitLCD();
 
   ChangeScreen(1);
+  ApplyDirectSettings;
 
   UpdateMainWindowLayout(True);
   RestoreWindowBounds(ActionLogForm, Self, config.ActionLogLeft, config.ActionLogTop,
@@ -1063,15 +1132,18 @@ begin
   if (config.bHideOnStartup) or not (ShowWindowFlag)  then
     ShowWindow1Click(Sender);
 
+  ApplyMirrorSettings;
+
 // start sender server
   if config.EnableRemoteSend then
   begin
     try
       IdTCPServer1 := TIdTCPServer.Create;
-      if fileExists(ExtractFilePath(ParamStr(0))+'openssl\cert.pem') and
-        fileExists(ExtractFilePath(ParamStr(0))+'openssl\key.pem')  and
-        config.RemoteSendUseSSL then
+      if config.RemoteSendUseSSL then
       begin
+        if not FileExists(ExtractFilePath(ParamStr(0))+'openssl\cert.pem') or
+          not FileExists(ExtractFilePath(ParamStr(0))+'openssl\key.pem') then
+          raise Exception.Create('Legacy SSL certificate or key is missing');
         IdServerIOHandlerSSLOpenSSL1.SSLOptions.CertFile := ExtractFilePath(ParamStr(0))+'openssl\cert.pem';
         IdServerIOHandlerSSLOpenSSL1.SSLOptions.KeyFile := ExtractFilePath(ParamStr(0))+'openssl\key.pem';
         IdServerIOHandlerSSLOpenSSL1.SSLOptions.VerifyMode := [];
@@ -1092,7 +1164,10 @@ begin
       IdTCPServer1.Active := True;
     except
       on E : Exception do
-        ShowMessage('Remote Display:'+#13#10+E.Message);
+      begin
+        FreeAndNil(IdTCPServer1);
+        ShowMessage('Legacy Remote Display:'+#13#10+E.Message);
+      end;
     end;
   end;
 
@@ -1324,6 +1399,76 @@ begin
   LoadSkinAsset(Target, BaseName + IntToStr(PatternRow), False);
 end;
 
+procedure TLCDSmartieDisplayForm.UpdateSkinTitleBar;
+const
+  DwmDarkMode = 20;
+  DwmDarkModeLegacy = 19;
+  DwmCaptionColor = 35;
+  DwmTextColor = 36;
+  DwmDefaultColor = DWORD($FFFFFFFF);
+  LoadLibrarySearchSystem32 = $00000800;
+type
+  TDwmSetWindowAttribute = function(Wnd: HWND; Attribute: DWORD;
+    Value: Pointer; ValueSize: DWORD): HRESULT; stdcall;
+var
+  Dwm: HMODULE;
+  SetAttribute: TDwmSetWindowAttribute;
+  Bitmap: Graphics.TBitmap;
+  X, Y, Count, Brightness: Integer;
+  Pixel, CaptionColor, TextColor: DWORD;
+  Dark: BOOL;
+  Contrast: THighContrast;
+begin
+  if not HandleAllocated then Exit;
+  Dark := False;
+  // Sample the frame artwork, independent of the LCD backlight or text color.
+  try
+    Bitmap := BarMiddleImage.Picture.Bitmap;
+    Count := 0;
+    Brightness := 0;
+    if (Bitmap.Width > 0) and (Bitmap.Height > 0) then
+      for Y := 0 to 4 do
+        for X := 0 to 4 do
+        begin
+          Pixel := Windows.GetPixel(Bitmap.Canvas.Handle,
+            X * (Bitmap.Width - 1) div 4, Y * (Bitmap.Height - 1) div 4);
+          if Pixel = DWORD($FFFFFFFF) then Continue;
+          Inc(Count);
+          Inc(Brightness, 299 * GetRValue(Pixel) + 587 * GetGValue(Pixel) + 114 * GetBValue(Pixel));
+        end;
+    if Count > 0 then Dark := Brightness < Count * 128000;
+  except
+    Dark := False;
+  end;
+  FillChar(Contrast, SizeOf(Contrast), 0);
+  Contrast.cbSize := SizeOf(Contrast);
+  if SystemParametersInfo(SPI_GETHIGHCONTRAST, SizeOf(Contrast), @Contrast, 0) and
+     ((Contrast.dwFlags and HCF_HIGHCONTRASTON) <> 0) then Dark := False;
+
+  Dwm := LoadLibraryEx('dwmapi.dll', 0, LoadLibrarySearchSystem32);
+  if Dwm = 0 then Exit;
+  try
+    SetAttribute := TDwmSetWindowAttribute(GetProcAddress(Dwm, 'DwmSetWindowAttribute'));
+    if not Assigned(SetAttribute) then Exit;
+    // Older Windows 10 builds used attribute 19; unsupported attributes are harmless.
+    if SetAttribute(Handle, DwmDarkMode, @Dark, SizeOf(Dark)) < 0 then
+      SetAttribute(Handle, DwmDarkModeLegacy, @Dark, SizeOf(Dark));
+    // Windows 11 can explicitly match a dark skin, including in system light mode.
+    CaptionColor := DwmDefaultColor;
+    TextColor := DwmDefaultColor;
+    if Dark then
+    begin
+      CaptionColor := RGB(32, 32, 32);
+      TextColor := RGB(240, 240, 240);
+    end;
+    SetAttribute(Handle, DwmCaptionColor, @CaptionColor, SizeOf(CaptionColor));
+    SetAttribute(Handle, DwmTextColor, @TextColor, SizeOf(TextColor));
+    RedrawWindow(Handle, nil, 0, RDW_INVALIDATE or RDW_FRAME);
+  finally
+    FreeLibrary(Dwm);
+  end;
+end;
+
 procedure TLCDSmartieDisplayForm.LoadSkin;
 var SkinPath, IconPath: String; Row: Integer; AllAssets: Boolean;
 begin
@@ -1341,6 +1486,7 @@ begin
   AllAssets := LoadSkinAsset(BarMiddleImage, 'bar_middle') and AllAssets;
   AllAssets := LoadSkinAsset(SetupImage, 'setup_up') and AllAssets;
   AllAssets := LoadSkinAsset(HideImage, 'hide_up') and AllAssets;
+  UpdateSkinTitleBar;
   if config.sTrayIcon = 'default for this skin' then IconPath := SkinPath + 'smartie.ico'
   else IconPath := ExtractFilePath(Application.ExeName) + sSkinDir + config.sTrayIcon;
   try
@@ -1427,10 +1573,841 @@ begin
   Result := True;
 end;
 
+destructor TLCDSmartieDisplayForm.Destroy;
+begin
+  FreeAndNil(FMirror);
+  StopDirectControl;
+  inherited Destroy;
+end;
+
+procedure TLCDSmartieDisplayForm.ApplyDirectSettings;
+var Name, Token: String;
+begin
+  if not Assigned(config) or bTerminating then Exit;
+  if FDirectProcessing then begin FDirectDeferredSettings := True; Exit; end;
+  if FDirectTimer = nil then
+  begin
+    FDirectTimer := TTimer.Create(Self);
+    FDirectTimer.Enabled := False;
+    FDirectTimer.Interval := 25;
+    FDirectTimer.OnTimer := DirectTick;
+    FDirectReplies := TStringList.Create;
+    FDirectReplies.NameValueSeparator := #1;
+    FDirectReplies.CaseSensitive := True;
+  end;
+  PublishExternalApplication(GetFmtFileVersion(), True);
+  config.DirectLegacy := config.DirectEnabled;
+  if (FExternalThemeHeld > 0) and
+     ((FExternalThemeJson and (not config.JsonEnabled or not config.JsonThemes)) or
+      (not FExternalThemeJson and (not config.DirectEnabled or not config.ExternalThemes))) then ReleaseExternalTheme(True);
+  if not config.DirectEnabled or not config.ExternalScreens then FExternalReadScreens[False] := False;
+  if not config.DirectEnabled or not config.ExternalThemes then FExternalReadThemes[False] := False;
+  if not config.JsonEnabled or not config.JsonScreens then FExternalReadScreens[True] := False;
+  if not config.JsonEnabled or not config.JsonThemes then FExternalReadThemes[True] := False;
+  if not config.JsonEnabled then ResetExternalJson;
+  FDirectLastStatus := 'External control disabled';
+  if config.DirectEnabled then
+  begin
+    FDirectLastStatus := 'Ready for external application data';
+    PollLegacyDirect;
+  end;
+  if config.JsonEnabled then
+  begin
+    // Prime the same runtime cache that screen evaluation uses before Apply redraws.
+    PollExternalJson;
+    JsonSetFeedback('InputStatus', JsonInputStatus);
+  end;
+  FDirectLegacyAt := 0;
+  FDirectTimer.Enabled := config.DirectEnabled or config.JsonEnabled or FDirectTemporary;
+  ExternalWrite('Feedback', 'Enabled', IntToStr(Ord(config.DirectEnabled)));
+  ExternalWrite('Feedback', 'AllowScreens', IntToStr(Ord(config.DirectEnabled and config.ExternalScreens)));
+  ExternalWrite('Feedback', 'AllowThemes', IntToStr(Ord(config.DirectEnabled and config.ExternalThemes)));
+  if not config.DirectEnabled or not config.ExternalScreens then ExternalWrite('Feedback', 'ScreenResult', 'Disabled by configuration');
+  if not config.DirectEnabled or not config.ExternalThemes then
+  begin
+    ExternalWrite('Feedback', 'ThemeResult', 'Disabled by configuration');
+    ExternalWrite('Feedback', 'ExternalTheme', '0');
+  end;
+  if config.JsonEnabled or FJsonPreviouslyEnabled or FileExistsUTF8(JsonFeedbackPath) then
+  begin
+    JsonSetFeedback('Enabled', IntToStr(Ord(config.JsonEnabled)));
+    JsonSetFeedback('Running', '1');
+    JsonSetFeedback('PID', IntToStr(GetCurrentProcessId));
+    JsonSetFeedback('Profile', ExtractFileName(config.FileName));
+    JsonSetFeedback('AllowScreens', IntToStr(Ord(config.JsonEnabled and config.JsonScreens)));
+    JsonSetFeedback('AllowThemes', IntToStr(Ord(config.JsonEnabled and config.JsonThemes)));
+    if not config.JsonEnabled or not config.JsonScreens then JsonSetFeedback('ScreenResult', 'Disabled by configuration');
+    if not config.JsonEnabled or not config.JsonThemes then
+    begin
+      JsonSetFeedback('ThemeResult', 'Disabled by configuration');
+      JsonSetFeedback('ExternalTheme', '0');
+    end;
+    FlushJsonFeedback;
+  end;
+  FJsonPreviouslyEnabled := config.JsonEnabled;
+  FExternalFeedback[False] := '';
+  FExternalFeedback[True] := '';
+  FExternalValuesLast[False] := '';
+  FExternalValuesLast[True] := '';
+
+end;
+
+procedure TLCDSmartieDisplayForm.StopDirectControl;
+begin
+  if Assigned(FDirectTimer) then FDirectTimer.Enabled := False;
+  FreeAndNil(FDirectPipe);
+  FreeAndNil(FDirectRegistry);
+  FreeAndNil(FDirectReplies);
+  if FJsonPreviouslyEnabled then
+  begin
+    JsonSetFeedback('Running', '0');
+    JsonSetFeedback('ExternalTheme', '0');
+    FlushJsonFeedback;
+  end;
+  PublishExternalApplication(GetFmtFileVersion(), False);
+end;
+
+function TLCDSmartieDisplayForm.DirectEndpoint: String;
+begin
+  if Assigned(FDirectPipe) then Result := FDirectPipe.PipeName else Result := '';
+end;
+
+function TLCDSmartieDisplayForm.DirectStatusText: String;
+begin
+  Result := FDirectLastStatus;
+  if Assigned(config) and config.DirectLegacy then Result := Result + ' | Legacy registry active';
+  if FDirectTemporary then Result := Result + ' | Temporary control active';
+end;
+
+function TLCDSmartieDisplayForm.DirectReply(const ID, Status, Detail: String): String;
+var Obj: TJSONObject; Remaining: QWord; Frame, RawFrame: TJSONArray; Row, Cell: Integer; DisplayText, HexText: String;
+begin
+  Obj := TJSONObject.Create;
+  try
+    Obj.Add('version', DirectProtocolVersion);
+    Obj.Add('id', ID);
+    Obj.Add('status', Status);
+    if Detail <> '' then Obj.Add('detail', Detail);
+    Obj.Add('screen', activeScreen);
+    Obj.Add('theme', activetheme + 1);
+    Obj.Add('rows', config.height);
+    Obj.Add('columns', config.width);
+    Obj.Add('renderedScreen', CurrentScreen);
+    if (Status = 'ok') or (Status = 'rendered') or (Status = 'frameSent') or (Status = 'returned') then
+    begin
+      Frame := TJSONArray.Create;
+      RawFrame := TJSONArray.Create;
+      for Row := 1 to config.height do
+      begin
+        DisplayText := tmpline[Row];
+        UTF8FixBroken(DisplayText, '?');
+        Frame.Add(DisplayText);
+        HexText := '';
+        for Cell := 1 to Length(tmpline[Row]) do HexText := HexText + IntToHex(Ord(tmpline[Row][Cell]), 2);
+        RawFrame.Add(HexText);
+      end;
+      Obj.Add('displayedLines', Frame);
+      Obj.Add('displayedBytesHex', RawFrame);
+    end;
+    Obj.Add('temporary', FDirectTemporary);
+    Obj.Add('held', FDirectHold or FDirectPermanentHold);
+    if FDirectTemporary then
+    begin
+      Obj.Add('leaseId', FDirectLease);
+      Remaining := 0;
+      if FDirectExpires > GetTickCount64 then Remaining := FDirectExpires - GetTickCount64;
+      Obj.Add('remainingMs', Int64(Remaining));
+      Obj.Add('indefinite', FDirectExpires = 0);
+    end;
+    Result := Obj.AsJSON;
+  finally Obj.Free; end;
+end;
+
+procedure TLCDSmartieDisplayForm.RememberDirectReply(const ID, Reply: String);
+var Index: Integer;
+begin
+  if (ID = '') or not Assigned(FDirectReplies) then Exit;
+  Index := FDirectReplies.IndexOfName(ID);
+  if Index >= 0 then FDirectReplies.ValueFromIndex[Index] := Reply
+  else
+  begin
+    if FDirectReplies.Count >= 128 then FDirectReplies.Delete(0);
+    FDirectReplies.Add(ID + #1 + Reply);
+  end;
+end;
+
+procedure TLCDSmartieDisplayForm.BeginDirectTemporary(const ID: String; Duration: QWord);
+begin
+  if not FDirectTemporary then
+  begin
+    FDirectReturnScreen := activeScreen;
+    FDirectReturnTheme := activetheme;
+    FDirectReturnInterval := NextScreenTimer.Interval;
+    FDirectReturnTimer := NextScreenTimer.Enabled or (Assigned(SetupForm) and not frozen and
+      not config.screen[activeScreen].settings.bSticky);
+    if (FDirectReturnInterval = 0) and FDirectReturnTimer then
+      FDirectReturnInterval := config.screen[activeScreen].settings.showTime * 1000;
+    FDirectReturnFrozen := frozen;
+  end
+  else if FDirectLease <> ID then
+  begin
+    RememberDirectReply(FDirectLease, DirectReply(FDirectLease, 'superseded', 'Replaced by another temporary request'));
+    if FDirectRegistryLease = FDirectLease then
+    begin
+      if Assigned(FDirectRegistry) then
+        try FDirectRegistry.Acknowledge(FDirectRegistryCommand, 'superseded', 'Replaced by another request', activeScreen, activetheme + 1); except end;
+      FDirectRegistryLease := '';
+      FDirectRegistryCommand := '';
+    end;
+  end;
+  FDirectTemporary := True;
+  if Assigned(FDirectTimer) then FDirectTimer.Enabled := True;
+  FDirectLease := ID;
+  FDirectExpires := 0;
+  if Duration > 0 then FDirectExpires := GetTickCount64 + Duration;
+end;
+
+procedure TLCDSmartieDisplayForm.EndDirectTemporary(Redraw: Boolean);
+var Lease: String;
+begin
+  if not FDirectTemporary then Exit;
+  Lease := FDirectLease;
+  FDirectTemporary := False;
+  FDirectHold := False;
+  FDirectOverlay := False;
+  FDirectExpires := 0;
+  FDirectLease := '';
+  FDirectLines := Default(TScreenText);
+  activetheme := FDirectReturnTheme;
+  frozen := FDirectReturnFrozen;
+  if (FDirectReturnScreen >= 1) and (FDirectReturnScreen <= MaxScreens) then ChangeScreen(FDirectReturnScreen);
+  NextScreenTimer.Interval := Max(0, FDirectReturnInterval);
+  NextScreenTimer.Enabled := FDirectReturnTimer and not frozen and not Assigned(SetupForm);
+  if frozen then Freeze1.Caption := 'Unfreeze' else Freeze1.Caption := 'Freeze';
+  if config.width >= 40 then
+    ScreenNumberPanel.Caption := Format('Theme: %d Screen: %d', [activetheme + 1, activeScreen])
+  else ScreenNumberPanel.Caption := Format('%d | %d', [activetheme + 1, activeScreen]);
+  if Redraw then
+  begin
+    RefreshAppliedScreen;
+    RememberDirectReply(Lease, DirectReply(Lease, 'returned', 'Previous screen and theme restored'));
+  end
+  else RememberDirectReply(Lease, DirectReply(Lease, 'superseded', 'Temporary control ended by navigation'));
+  if Lease = FDirectRegistryLease then
+  begin
+    if Assigned(FDirectRegistry) then
+      try
+        if Redraw then FDirectRegistry.Acknowledge(FDirectRegistryCommand, 'returned', 'Normal display restored', activeScreen, activetheme + 1)
+        else FDirectRegistry.Acknowledge(FDirectRegistryCommand, 'superseded', 'Display changed', activeScreen, activetheme + 1);
+      except end;
+    FDirectRegistryLease := '';
+    FDirectRegistryCommand := '';
+  end;
+  FDirectLastStatus := 'Temporary control returned to previous display';
+end;
+
+procedure TLCDSmartieDisplayForm.DirectSelectScreen(Screen, Theme: Integer; Hold: Boolean);
+begin
+  activetheme := Theme - 1;
+  ChangeScreen(Screen);
+  if config.width >= 40 then
+    ScreenNumberPanel.Caption := Format('Theme: %d Screen: %d', [activetheme + 1, activeScreen])
+  else ScreenNumberPanel.Caption := Format('%d | %d', [activetheme + 1, activeScreen]);
+  if Hold then NextScreenTimer.Enabled := False
+  else if not frozen and not Assigned(SetupForm) then NextScreenTimer.Enabled := True;
+  RefreshAppliedScreen;
+end;
+
+function TLCDSmartieDisplayForm.DirectFrameStatus: String;
+begin
+  if not Assigned(Lcd) or FReinitializingLCD or bTerminating then Exit('applied');
+  if DisplayError or (FLastDisplayFrameError <> '') then Exit('displayError');
+  if Lcd is TLCD_DLL then Result := 'frameSent' else Result := 'rendered';
+end;
+
+function TLCDSmartieDisplayForm.HandleDirectRequest(const Text: String): String;
+var Obj: TJSONObject; Value, Values: TJSONData; ValuesObject: TJSONObject;
+    ID, Command, Target, Status, Detail: String; I, Screen, Theme, Index: Integer;
+    Duration: Int64; Hold, Redraw, IsTemporary: Boolean; Lines: TScreenText;
+  function ReadInt(const Key: String; DefaultValue: Int64): Int64;
+  var Field: TJSONData;
+  begin
+    Field := Obj.Find(Key);
+    if Field = nil then Exit(DefaultValue);
+    if (Field.JSONType <> jtNumber) or not TryStrToInt64(Field.AsString, Result) then
+      raise Exception.Create('Invalid integer: ' + Key);
+  end;
+  function ReadText(const Key: String; const DefaultValue: String = ''): String;
+  var Field: TJSONData;
+  begin
+    Field := Obj.Find(Key);
+    if Field = nil then Exit(DefaultValue);
+    if Field.JSONType <> jtString then raise Exception.Create('Invalid text: ' + Key);
+    Result := Field.AsString;
+  end;
+  function ReadBool(const Key: String): Boolean;
+  var Field: TJSONData;
+  begin
+    Field := Obj.Find(Key);
+    if Field = nil then Exit(False);
+    if Field.JSONType <> jtBoolean then raise Exception.Create('Invalid boolean: ' + Key);
+    Result := Field.AsBoolean;
+  end;
+  function FindThemeScreen(Number: Integer): Integer;
+  var Row: Integer;
+  begin
+    for Row := 1 to MaxScreens do
+      if config.screen[Row].settings.enabled and (config.screen[Row].settings.theme = Number - 1) then Exit(Row);
+    raise Exception.Create('Theme has no enabled screens');
+  end;
+begin
+  ID := '';
+  Obj := nil;
+  try
+    try
+      Obj := ParseDirectRequest(Text);
+      if ReadInt('version', 1) <> DirectProtocolVersion then raise Exception.Create('Unsupported protocol version');
+      ID := ReadText('id');
+      if (Length(ID) > 128) or (Pos(#1, ID) > 0) or (Pos(#0, ID) > 0) then raise Exception.Create('Invalid request ID');
+      Command := LowerCase(ReadText('command'));
+      if Command = 'status' then Exit(DirectReply(ID, 'ok', DirectStatusText));
+      if Command = 'getvalue' then
+      begin
+        Target := ReadText('name');
+        if Target = '' then raise Exception.Create('Value name required');
+        Exit(DirectReply(ID, 'ok', DirectValue(Target, config.DirectLegacy or config.DirectEnabled)));
+      end;
+      if Command = 'query' then
+      begin
+        Target := ReadText('requestId');
+        Index := FDirectReplies.IndexOfName(Target);
+        if Index < 0 then Exit(DirectReply(ID, 'unknown', 'Request ID is not in this instance history'));
+        Exit(FDirectReplies.ValueFromIndex[Index]);
+      end;
+      if ID = '' then raise Exception.Create('Request ID is required');
+      Index := FDirectReplies.IndexOfName(ID);
+      if Index >= 0 then Exit(FDirectReplies.ValueFromIndex[Index]);
+      Values := Obj.Find('values');
+      ValuesObject := nil;
+      if Assigned(Values) then
+      begin
+        if not (Values is TJSONObject) then raise Exception.Create('values must be an object');
+        ValuesObject := TJSONObject(Values);
+        ValidateDirectValues(ValuesObject);
+      end;
+      Status := 'applied'; Detail := ''; Redraw := False;
+      Screen := activeScreen; Theme := activetheme + 1;
+      IsTemporary := (Command = 'showscreen') or (Command = 'showtheme') or (Command = 'showmessage');
+      Hold := (Command = 'showscreen') or (Command = 'showmessage');
+      if Command = 'gotoscreen' then Hold := ReadBool('hold');
+      Duration := 0;
+      if IsTemporary then
+      begin
+        if Assigned(Obj.Find('durationMs')) then Duration := ReadInt('durationMs', 0)
+        else
+        begin
+          Duration := ReadInt('duration', 10);
+          if (Duration < 0) or (Duration > 86400) then raise Exception.Create('Duration must be 0..86400 seconds');
+          Duration := Duration * 1000;
+        end;
+        if (Duration < 0) or (Duration > 86400000) then raise Exception.Create('Duration exceeds 24 hours');
+      end;
+      if (Command = 'gotoscreen') or (Command = 'showscreen') then
+      begin
+        if (ReadInt('screen', 0) < 1) or (ReadInt('screen', 0) > MaxScreens) then raise Exception.Create('Screen out of range');
+        Screen := ReadInt('screen', 0);
+        Theme := config.screen[Screen].settings.theme + 1;
+        if (Theme < 1) or (Theme > MaxThemes) then raise Exception.Create('Screen theme out of range');
+      end
+      else if (Command = 'gototheme') or (Command = 'showtheme') then
+      begin
+        if (ReadInt('theme', 0) < 1) or (ReadInt('theme', 0) > MaxThemes) then raise Exception.Create('Theme out of range');
+        Theme := ReadInt('theme', 0);
+        Screen := FindThemeScreen(Theme);
+      end
+      else if Command = 'showmessage' then
+      begin
+        Lines := Default(TScreenText);
+        Value := Obj.Find('lines');
+        if not (Value is TJSONArray) then raise Exception.Create('lines must be an array');
+        if (Value.Count < 1) or (Value.Count > config.height) then raise Exception.Create('Line count exceeds active LCD rows');
+        for I := 0 to Value.Count - 1 do
+        begin
+          if Value.Items[I].JSONType <> jtString then raise Exception.Create('Display lines must be text');
+          Target := Value.Items[I].AsString;
+          if (Length(Target) > 4096) or (Pos(#0, Target) > 0) then raise Exception.Create('Display line exceeds text limits');
+          Lines[I + 1] := StringReplace(StringReplace(Target, #13, ' ', [rfReplaceAll]), #10, ' ', [rfReplaceAll]);
+        end;
+      end
+      else if Command = 'release' then
+      begin
+        Target := ReadText('leaseId');
+        if (Target <> '') and ((not FDirectTemporary) or (Target <> FDirectLease)) then
+          raise Exception.Create('Lease is no longer active');
+      end
+      else if not ((Command = 'setvalues') or (Command = 'clearvalues')) then
+        raise Exception.Create('Unknown Direct command');
+      // All input is validated before any data or navigation is changed.
+      if Command = 'clearvalues' then ClearDirectValues;
+      SetDirectValues(ValuesObject);
+      if IsTemporary then
+      begin
+        BeginDirectTemporary(ID, Duration);
+        FDirectHold := Hold;
+        FDirectOverlay := Command = 'showmessage';
+        if FDirectOverlay then FDirectLines := Lines;
+        frozen := False;
+        DirectSelectScreen(Screen, Theme, Hold);
+        if Duration > 0 then FDirectExpires := GetTickCount64 + QWord(Duration);
+        Status := DirectFrameStatus;
+      end
+      else if (Command = 'gotoscreen') or (Command = 'gototheme') then
+      begin
+        if FDirectTemporary then EndDirectTemporary(False);
+        FDirectPermanentHold := Hold;
+        frozen := Hold;
+        if frozen then Freeze1.Caption := 'Unfreeze' else Freeze1.Caption := 'Freeze';
+        DirectSelectScreen(Screen, Theme, Hold);
+        Status := DirectFrameStatus;
+      end
+      else if Command = 'release' then
+      begin
+        if FDirectTemporary then EndDirectTemporary(True)
+        else if FDirectPermanentHold then
+        begin FDirectPermanentHold := False; frozen := False; UpdateTimersState(Assigned(SetupForm)); end;
+        Status := 'returned';
+      end
+      else
+      begin
+        Status := 'stored';
+        if not FDirectOverlay then
+          for I := 1 to config.height do
+            if Pos('$Direct(', config.screen[activeScreen].line[I].text) > 0 then Redraw := True;
+        if Redraw then begin RefreshAppliedScreen; Status := DirectFrameStatus; end;
+      end;
+      if Status = 'displayError' then
+      begin
+        Detail := FLastDisplayFrameError;
+        if Detail = '' then Detail := 'Display driver unavailable or reported an error';
+      end;
+      Result := DirectReply(ID, Status, Detail);
+      RememberDirectReply(ID, Result);
+      FDirectLastStatus := Command + ': ' + Status;
+    except on E: Exception do
+    begin
+      Result := DirectReply(ID, 'rejected', E.Message);
+      FDirectLastStatus := 'Rejected: ' + E.Message;
+      if (Length(ID) <= 128) and (Pos(#1, ID) = 0) and (Pos(#0, ID) = 0) then RememberDirectReply(ID, Result);
+    end; end;
+  finally Obj.Free; end;
+end;
+
+function TLCDSmartieDisplayForm.DirectTestRequest(const Text: String): String;
+begin
+  if not Assigned(FDirectReplies) then ApplyDirectSettings;
+  if FDirectProcessing then Exit(DirectReply('', 'busy', 'A Direct command is already being processed'));
+  FDirectProcessing := True;
+  try Result := HandleDirectRequest(Text); finally FDirectProcessing := False; end;
+end;
+
+procedure TLCDSmartieDisplayForm.ExecuteDirectAction(const Command: String; Number, Duration: Integer);
+var Request, Response: TJSONObject; Parsed: TJSONData; Reply: String;
+begin
+  Inc(FDirectActionSerial);
+  Request := TJSONObject.Create;
+  try
+    Request.Add('id', 'action-' + IntToStr(GetTickCount64) + '-' + IntToStr(FDirectActionSerial));
+    Request.Add('command', Command);
+    if Command = 'ShowScreen' then Request.Add('screen', Number);
+    if Command = 'ShowTheme' then Request.Add('theme', Number);
+    if Command <> 'Release' then Request.Add('duration', Duration);
+    Reply := DirectTestRequest(Request.AsJSON);
+  finally Request.Free; end;
+  Parsed := GetJSON(Reply);
+  try
+    if Parsed is TJSONObject then
+    begin
+      Response := TJSONObject(Parsed);
+      if Response.Get('status', '') = 'rejected' then raise Exception.Create(Response.Get('detail', 'Direct action rejected'));
+    end;
+  finally Parsed.Free; end;
+end;
+
+procedure TLCDSmartieDisplayForm.HandleRegistryDirect(const CommandText: String);
+var Text, Name, Prefix, Postfix, Reply, Status, Detail: String;
+    Args: array[0..9] of String; Count: Cardinal; Target, Seconds, I: Integer;
+    Request, Response, Values: TJSONObject; Lines: TJSONArray; Parsed: TJSONData;
+begin
+  Status := 'rejected';
+  Detail := '';
+  Request := TJSONObject.Create;
+  try
+    try
+      Text := Trim(CommandText);
+      Name := LowerCase(Text);
+      if Pos('(', Name) > 0 then Name := Copy(Name, 1, Pos('(', Name) - 1);
+      Count := 0;
+      if Pos('(', Text) > 0 then
+      begin
+        if not DecodeArgs(LowerCase(Text), Name, MaxArgs, Args, Prefix, Postfix, Count) or
+           (Trim(Prefix) <> '') or (Trim(Postfix) <> '') or (Text[Length(Text)] <> ')') then
+          raise Exception.Create('Invalid command syntax');
+      end;
+      Inc(FDirectActionSerial);
+      Request.Add('id', 'registry-' + IntToStr(GetTickCount64) + '-' + IntToStr(FDirectActionSerial));
+      if (Name = 'showmessage') or (Name = 'show') then
+      begin
+        if Count > 1 then raise Exception.Create('ShowMessage(seconds)');
+        Seconds := 10;
+        if Count = 1 then Seconds := StrToInt(Args[0]);
+        Request.Add('command', 'ShowMessage');
+        Request.Add('duration', Seconds);
+        Lines := TJSONArray.Create;
+        for I := 1 to config.height do Lines.Add(RegistryDirectLine(I));
+        Request.Add('lines', Lines);
+      end
+      else if (Name = 'showscreen') or (Name = 'showtheme') or (Name = 'gotoscreen') or (Name = 'gototheme') then
+      begin
+        if (Count < 1) or (Count > 2) then raise Exception.Create('Specify a screen or theme number');
+        Target := StrToInt(Args[0]);
+        if Name = 'showscreen' then Request.Add('command', 'ShowScreen')
+        else if Name = 'showtheme' then Request.Add('command', 'ShowTheme')
+        else if Name = 'gotoscreen' then Request.Add('command', 'GotoScreen')
+        else Request.Add('command', 'GotoTheme');
+        if (Name = 'showscreen') or (Name = 'gotoscreen') then Request.Add('screen', Target)
+        else Request.Add('theme', Target);
+        if (Name = 'showscreen') or (Name = 'showtheme') then
+        begin
+          Seconds := 10;
+          if Count = 2 then Seconds := StrToInt(Args[1]);
+          Request.Add('duration', Seconds);
+        end
+        else
+        begin
+          if Count <> 1 then raise Exception.Create('Permanent navigation takes one number');
+          if Name = 'gotoscreen' then Request.Add('hold', True);
+        end;
+      end
+      else if (Name = 'return') or (Name = 'release') or (Name = 'returntoprevious') then
+      begin
+        if Count <> 0 then raise Exception.Create('Return takes no arguments');
+        Request.Add('command', 'Release');
+      end
+      else if Name = 'update' then
+      begin
+        if Count <> 0 then raise Exception.Create('Update takes no arguments');
+        Request.Add('command', 'SetValues');
+        Values := TJSONObject.Create;
+        for I := 1 to MaxLines do Values.Add(IntToStr(I), RegistryDirectLine(I));
+        Request.Add('values', Values);
+      end
+      else raise Exception.Create('Use Update, ShowMessage(seconds), ShowScreen(number,seconds), ShowTheme(number,seconds), GotoScreen(number), GotoTheme(number) or Return.');
+      Reply := HandleDirectRequest(Request.AsJSON);
+      if FDirectTemporary and (FDirectLease = Request.Get('id', '')) then
+      begin
+        FDirectRegistryLease := FDirectLease;
+        FDirectRegistryCommand := CommandText;
+      end;
+      Parsed := GetJSON(Reply);
+      try
+        if Parsed is TJSONObject then
+        begin
+          Response := TJSONObject(Parsed);
+          Status := Response.Get('status', 'rejected');
+          Detail := Response.Get('detail', '');
+        end;
+      finally Parsed.Free; end;
+    except on E: Exception do Detail := E.Message; end;
+    if Assigned(FDirectRegistry) then FDirectRegistry.Acknowledge(CommandText, Status, Detail, activeScreen, activetheme + 1);
+  finally Request.Free; end;
+end;
+
+procedure TLCDSmartieDisplayForm.UpdateExternalThemeCaption;
+begin
+  if FExternalThemeHeld > 0 then
+  begin
+    if config.width < 40 then
+    begin
+      ScreenNumberPanel.Width := Min(88 * Max(1, FMainScale), Max(33 * Max(1, FMainScale), HideImage.Left - SetupImage.Left - SetupImage.Width - 8));
+      ScreenNumberPanel.Left := (ClientWidth - ScreenNumberPanel.Width) div 2;
+    end;
+    ScreenNumberPanel.Caption := Format('%d (ext) | %d', [activetheme + 1, activeScreen]);
+    ScreenNumberPanel.Hint := 'Current theme (externally selected) and screen number';
+    ScreenNumberPanel.ShowHint := True;
+  end
+  else
+  begin
+    ScreenNumberPanel.Hint := 'Current theme and screen';
+    if config.width < 40 then
+    begin
+      ScreenNumberPanel.Width := 33 * Max(1, FMainScale);
+      ScreenNumberPanel.Left := ((87 * config.width) div 20) * Max(1, FMainScale);
+    end;
+    if config.width >= 40 then
+      ScreenNumberPanel.Caption := Format('Theme: %d Screen: %d', [activetheme + 1, activeScreen])
+    else ScreenNumberPanel.Caption := Format('%d | %d', [activetheme + 1, activeScreen]);
+  end;
+end;
+
+procedure TLCDSmartieDisplayForm.ReleaseExternalTheme(Restore: Boolean);
+var I, HeldTheme: Integer; WasJson: Boolean;
+begin
+  if FExternalThemeHeld = 0 then Exit;
+  HeldTheme := FExternalThemeHeld;
+  WasJson := FExternalThemeJson;
+  FExternalThemeHeld := 0;
+  if Restore then
+  begin
+    activetheme := FExternalPreviousTheme;
+    for I := 1 to MaxScreens do
+      if config.screen[I].settings.enabled and (config.screen[I].settings.theme = activetheme) then
+      begin ChangeScreen(I); Break; end;
+  end
+  else
+  begin
+    // A user-selected theme remains in control until a different request or explicit zero arrives.
+    FExternalSuppressedTheme[WasJson] := HeldTheme;
+    if WasJson then
+    begin
+      JsonSetFeedback('ThemeResult', 'Released by manual selection');
+      JsonSetFeedback('ExternalTheme', '0');
+    end
+    else
+    begin
+      ClearExternalRegistryThemeIfMatches(HeldTheme);
+      ExternalWrite('Feedback', 'ThemeResult', 'Released by manual selection');
+      ExternalWrite('Feedback', 'ExternalTheme', '0');
+    end;
+  end;
+  UpdateExternalThemeCaption;
+end;
+
+procedure TLCDSmartieDisplayForm.RespectManualScreenTheme(Screen: Integer);
+var Theme: Integer;
+begin
+  if (FExternalThemeHeld = 0) or (Screen < 1) or (Screen > MaxScreens) then Exit;
+  Theme := config.screen[Screen].settings.theme;
+  if (Theme < 0) or (Theme >= MaxThemes) or (Theme = FExternalThemeHeld - 1) then Exit;
+  ReleaseExternalTheme(False);
+  activetheme := Theme;
+  UpdateExternalThemeCaption;
+end;
+
+procedure TLCDSmartieDisplayForm.PollExternalControl(IsJson: Boolean);
+var ScreenText, ThemeText, ThemeRaw, Feedback, State, Values, V: String;
+    Changes: array[1..MaxScreens] of ShortInt;
+    I, Theme, Target: Integer; Changed, AllowScreens, AllowThemes, Persist: Boolean;
+  procedure Respond(const Name, Value: String);
+  begin
+    if IsJson then JsonSetFeedback(Name, Value)
+    else ExternalWrite('Feedback', Name, Value);
+  end;
+  function ReadValue(const Name, Default: String): String;
+  begin
+    if IsJson then
+    begin
+      if not JsonExternalValue(Name, Result) then Result := Default;
+    end
+    else
+    begin
+      if Name = 'Screen' then Result := ExternalRead('Control', 'Screen', Default)
+      else if Name = 'Theme' then Result := ExternalRead('Control', 'Theme', Default)
+      else Result := DirectValue(Name, True);
+    end;
+  end;
+begin
+  if IsJson then
+  begin
+    AllowScreens := config.JsonScreens;
+    AllowThemes := config.JsonThemes;
+    Persist := config.JsonPersist;
+  end
+  else
+  begin
+    AllowScreens := config.ExternalScreens;
+    AllowThemes := config.ExternalThemes;
+    Persist := config.ExternalPersist;
+  end;
+  ScreenText := ReadValue('Screen', '');
+  ThemeRaw := ReadValue('Theme', '');
+  ThemeText := ThemeRaw;
+  if ThemeText = '' then ThemeText := '0';
+  Values := '';
+  for I := 1 to 32 do
+  begin
+    V := ReadValue(IntToStr(I), '');
+    Values := Values + IntToStr(Length(V)) + ':' + V;
+  end;
+  V := ReadValue('Command', '0');
+  Values := Values + ':' + V;
+  if Values <> FExternalValuesLast[IsJson] then
+  begin
+    FExternalValuesLast[IsJson] := Values;
+    Respond('ValuesRead', FormatDateTime('yyyy-mm-dd hh:nn:ss.zzz', Now));
+  end;
+  if (FExternalThemeHeld > 0) and (activetheme <> FExternalThemeHeld - 1) then
+    ReleaseExternalTheme(False);
+  if AllowScreens and (not FExternalReadScreens[IsJson] or (ScreenText <> FExternalScreenLast[IsJson])) then
+  begin
+    FExternalReadScreens[IsJson] := True;
+    FExternalScreenLast[IsJson] := ScreenText;
+    if ParseExternalScreens(ScreenText, Changes) then
+    begin
+      Changed := False;
+      for I := 1 to MaxScreens do if Changes[I] <> 0 then
+      begin
+        if Persist then
+          config.ExternalScreenOverride[I] := False
+        else
+        begin
+          if not config.ExternalScreenOverride[I] or
+             (config.screen[I].settings.enabled <> config.ExternalScreenApplied[I]) then
+            config.ExternalScreenOriginal[I] := config.screen[I].settings.enabled;
+          config.ExternalScreenOverride[I] := True;
+          config.ExternalScreenApplied[I] := Changes[I] > 0;
+        end;
+        config.screen[I].settings.enabled := Changes[I] > 0;
+        Changed := True;
+      end;
+      if Changed and Persist then config.save;
+      if ScreenText <> '' then State := 'Accepted' else State := 'Idle';
+    end
+    else State := 'Rejected: use +5, -5 or +10-20';
+    Respond('ScreenResult', State);
+    if ScreenText <> '' then
+    begin
+      Respond('LastCommand', 'Screen ' + ScreenText);
+      Respond('Result', State);
+    end;
+  end;
+  if AllowThemes and (FExternalSuppressedTheme[IsJson] > 0) then
+  begin
+    if TryStrToInt(ThemeRaw, Theme) and (Theme >= 0) and (Theme <= MaxThemes) then
+    begin
+      if Theme = FExternalSuppressedTheme[IsJson] then
+      begin
+        if not FExternalReadThemes[IsJson] or (FExternalThemeLast[IsJson] <> ThemeText) then
+        begin
+          Respond('ThemeResult', 'Manual override - waiting for a different theme');
+          Respond('ExternalTheme', '0');
+        end;
+        FExternalReadThemes[IsJson] := True;
+        FExternalThemeLast[IsJson] := ThemeText;
+      end
+      else
+      begin
+        FExternalSuppressedTheme[IsJson] := 0;
+        // An explicit zero can rearm the original theme even if the missing
+        // registry value had already been observed as zero.
+        FExternalReadThemes[IsJson] := False;
+      end;
+    end
+    else if ThemeRaw = '' then
+    begin
+      FExternalReadThemes[IsJson] := True;
+      FExternalThemeLast[IsJson] := ThemeText;
+    end;
+  end;
+  if AllowThemes and (not FExternalReadThemes[IsJson] or (ThemeText <> FExternalThemeLast[IsJson])) then
+  begin
+    FExternalReadThemes[IsJson] := True;
+    FExternalThemeLast[IsJson] := ThemeText;
+    if not TryStrToInt(ThemeText, Theme) or (Theme < 0) or (Theme > MaxThemes) then
+      State := 'Rejected: invalid theme number'
+    else if Theme = 0 then
+    begin
+      if (FExternalThemeHeld > 0) and (FExternalThemeJson = IsJson) then ReleaseExternalTheme(True);
+      State := 'Released';
+    end
+    else
+    begin
+      Target := 0;
+      for I := 1 to MaxScreens do
+        if config.screen[I].settings.enabled and (config.screen[I].settings.theme = Theme - 1) then
+        begin Target := I; Break; end;
+      if Target = 0 then State := 'Rejected: theme has no enabled screens'
+      else
+      begin
+        if FExternalThemeHeld = 0 then FExternalPreviousTheme := activetheme;
+        FExternalThemeHeld := Theme;
+        FExternalThemeJson := IsJson;
+        activetheme := Theme - 1;
+        ChangeScreen(Target);
+        UpdateExternalThemeCaption;
+        RefreshAppliedScreen;
+        State := 'Accepted';
+      end;
+    end;
+    Respond('ThemeResult', State);
+    Respond('LastCommand', 'Theme ' + ThemeText);
+    Respond('Result', State);
+  end;
+  Feedback := Format('%d|%d|%d|%d|%d|%d', [activeScreen, activetheme + 1, FExternalThemeHeld, Ord(AllowScreens), Ord(AllowThemes), Ord(FExternalThemeJson)]);
+  if Feedback <> FExternalFeedback[IsJson] then
+  begin
+    FExternalFeedback[IsJson] := Feedback;
+    Respond('Screen', IntToStr(activeScreen));
+    Respond('Theme', IntToStr(activetheme + 1));
+    if FExternalThemeJson = IsJson then Respond('ExternalTheme', IntToStr(FExternalThemeHeld))
+    else Respond('ExternalTheme', '0');
+    Respond('AllowScreens', IntToStr(Ord(AllowScreens)));
+    Respond('AllowThemes', IntToStr(Ord(AllowThemes)));
+  end;
+end;
+
+procedure TLCDSmartieDisplayForm.DirectTick(Sender: TObject);
+var Packet: TDirectPacket; Reference: IInterface; NowTick: QWord; Reply, RegistryCommand: String;
+begin
+  if FDirectProcessing or bTerminating or not Assigned(config) or not Assigned(Data) then Exit;
+  FDirectProcessing := True;
+  try
+  NowTick := GetTickCount64;
+  if (config.DirectEnabled or config.JsonEnabled) and (NowTick >= FDirectLegacyAt) then
+  begin
+    FDirectLegacyAt := NowTick + 200;
+    try
+      if config.DirectEnabled then
+      begin
+        PollLegacyDirect;
+        PollExternalControl(False);
+      end;
+    except on E: Exception do FDirectLastStatus := 'Registry external control: ' + E.Message; end;
+    try
+      if config.JsonEnabled then
+      begin
+        if PollExternalJson then PollExternalControl(True)
+        else
+        begin
+          JsonSetFeedback('Screen', IntToStr(activeScreen));
+          JsonSetFeedback('Theme', IntToStr(activetheme + 1));
+          if FExternalThemeJson then JsonSetFeedback('ExternalTheme', IntToStr(FExternalThemeHeld))
+          else JsonSetFeedback('ExternalTheme', '0');
+        end;
+        JsonSetFeedback('InputStatus', JsonInputStatus);
+        FlushJsonFeedback;
+      end;
+    except on E: Exception do FDirectLastStatus := 'JSON external control: ' + E.Message; end;
+  end;
+  if FDirectTemporary and (FDirectExpires <> 0) and (NowTick >= FDirectExpires) then EndDirectTemporary(True);
+  if Assigned(FDirectPipe) and FDirectPipe.TakeRequest(Packet, Reference) then
+  begin
+    Reply := HandleDirectRequest(Packet.Text);
+    if Assigned(FDirectPipe) then FDirectPipe.Complete(Packet, Reply);
+  end;
+  finally
+    FDirectProcessing := False;
+    if FDirectDeferredSettings then
+    begin FDirectDeferredSettings := False; ApplyDirectSettings; end;
+    if Assigned(FDirectTimer) and Assigned(config) and not Assigned(FDirectPipe) and not Assigned(FDirectRegistry) and not config.DirectLegacy and not config.JsonEnabled and not FDirectTemporary then
+      FDirectTimer.Enabled := False;
+  end;
+end;
+
 procedure TLCDSmartieDisplayForm.BeginDisplayShutdown;
 begin
   if bTerminating then Exit;
   bTerminating := True;
+  StopDirectControl;
   timerRefresh.Enabled := False;
   ActionsTimer.Enabled := False;
   LeftManualScrollTimer.Enabled := False;
@@ -1438,11 +2415,37 @@ begin
   NextScreenTimer.Enabled := False;
   ScrollFlashTimer.Enabled := False;
   TransitionTimer.Enabled := False;
+  // Stop receiving before the local shutdown sequence.
+  if Assigned(FMirror) and (config.MirrorRole = 2) then FMirror.Stop;
   // Render the last frame while data providers and display connections still exist.
   FiniLCD(True);
+  FreeAndNil(FMirror);
+end;
+
+procedure TLCDSmartieDisplayForm.MarkConfigApplied;
+begin
+  BackupEligible := True;
+end;
+
+procedure TLCDSmartieDisplayForm.RestoreActiveConfig(const Source: String);
+var ErrorText, Target: String;
+begin
+  if FRestoreRestartPath <> '' then Exit;
+  Target := config.FileName;
+  if SameText(ExpandFileName(Source), ExpandFileName(Target)) then
+    raise EInOutError.Create('Select a backup rather than the active INI.');
+  if not ValidConfigBackup(Source, ErrorText) then
+    raise EInOutError.Create('Invalid backup: ' + ErrorText);
+  // Keep the previous saved profile in the backup manager as well as a raw copy.
+  if ValidConfigBackup(Target, ErrorText) then BackUpConfig(Target, True);
+  RestoreConfigFile(Source, Target, '.before-restore-');
+  FRestoreRestartPath := Target;
+  if Assigned(SetupForm) then SetupForm.ModalResult := mrCancel
+  else Close;
 end;
 
 procedure TLCDSmartieDisplayForm.FormClose(Sender: TObject; var Action: TCloseAction);
+var RestartArgs: UnicodeString;
 begin
   if FClosing then
   begin
@@ -1473,14 +2476,15 @@ begin
       end;
     end;
 
-    if Assigned(config) and Assigned(ActionLogForm) and not DisplayError then
+    if Assigned(config) and Assigned(ActionLogForm) and not DisplayError and
+       (FRestoreRestartPath = '') then
     begin
       CaptureWindowBounds(ActionLogForm, config.ActionLogLeft, config.ActionLogTop,
         config.ActionLogWidth, config.ActionLogHeight);
       CaptureWindowPosition(Self, config.MainFormPosLeft, config.MainFormPosTop);
       try
         config.save;
-        if BackupEligible then
+        if BackupEligible and config.AutoConfigBackup then
           BackUpConfig(config.filename);
       except
         on E: Exception do
@@ -1501,6 +2505,15 @@ begin
     begin
       config.free;
       config := nil;
+    end;
+    if FRestoreRestartPath <> '' then
+    begin
+      // The display, server and data providers have been shut down before restarting.
+      RestartArgs := OriginalStartupArguments + ' -config "' + UTF8Decode(FRestoreRestartPath) + '"';
+      FRestoreRestartPath := '';
+      if PtrInt(ShellExecuteW(0, nil, PWideChar(UTF8Decode(Application.ExeName)),
+        PWideChar(RestartArgs), nil, SW_SHOWNORMAL)) <= 32 then
+        ShowMessage('Configuration restored. Please restart LCD Smartie using the same profile.');
     end;
   finally
     FClosing := False;
@@ -1526,6 +2539,7 @@ begin
 
     // restore window position from config
     UpdateMainWindowLayout(True);
+    UpdateSkinTitleBar;
     timerRefresh.Interval := 1; // make it short in case minimized has been selected.
     //TrayIcon1.ShowIcon:=true;
   end;
@@ -1581,6 +2595,7 @@ begin
   if upcase(key)='M' then freeze();
   if upcase(key)='K' then
   begin
+    ReleaseExternalTheme(False);
     activetheme := activetheme-1;
     if activetheme=-1 then activetheme := 9;
     frozen := true;
@@ -1588,6 +2603,7 @@ begin
   end;
   if upcase(key)='L' then
   begin
+    ReleaseExternalTheme(False);
     activetheme := activetheme + 1;
     if activetheme = 10 then activetheme := 0;
     frozen := true;
@@ -1684,6 +2700,7 @@ begin
     ScreenNumberPanel.Width := 33 * Scale;
     ScreenNumberPanel.Caption := IntToStr(activetheme + 1) + ' | ' + IntToStr(activeScreen);
   end;
+  UpdateExternalThemeCaption;
 end;
 
 procedure TLCDSmartieDisplayForm.UpdateMainWindowLayout(UseSavedPosition: Boolean);
@@ -1858,7 +2875,7 @@ var
   RunActions: Boolean;
   Results: TActionEvaluations;
 begin
-  if FActionsEvaluating or bTerminating or not Assigned(config) or not Assigned(Data) then Exit;
+  if FActionsEvaluating or bTerminating or FMirrorShowing or not Assigned(config) or not Assigned(Data) then Exit;
   FActionsEvaluating := True;
   try
     ActionsTimer.Interval := Max(150, config.ActionsTimer);
@@ -1979,6 +2996,7 @@ var
   FindAnotherScreen : boolean;
 
 begin
+  if FMirrorShowing or (FDirectTemporary and FDirectHold) then Exit;
   tmpScreen := activeScreen;
   TotalScreenCount := 0;
   ScreenCount := 0;
@@ -2001,6 +3019,7 @@ begin
 
     if ScreenCount > (MaxScreens+2) then
     begin
+      if FExternalThemeHeld > 0 then Exit;
       activetheme := activetheme + 1;
       ScreenCount := 0;
     end;
@@ -2012,6 +3031,7 @@ begin
       // displayed.  Force screen 1 to be displayed.
       TotalScreenCount := 0;
 
+      if (config.DirectEnabled and config.ExternalScreens) or (config.JsonEnabled and config.JsonScreens) then Exit;
       config.screen[1].settings.enabled := True;
 
       tmpScreen := 1;
@@ -2056,6 +3076,15 @@ begin
     Dec(FDisplayReplayCount);
     if FDisplayReplayCount > 0 then FDisplayReplayAt := GetTickCount64 + (4 - FDisplayReplayCount) * 250;
   end;
+  if Assigned(FMirror) then
+  begin
+    FMirror.Poll;
+    if config.MirrorRole = 2 then
+    begin
+      if RenderMirror then Exit;
+    end
+    else ReleaseMirrorDisplay;
+  end;
 
   if ((gotnewlines = false) OR (TransitionTimer.enabled = false))then
   begin
@@ -2084,11 +3113,12 @@ begin
     Data.BeginStyledBarFrame(Sources);
     try
       for counter := 1 to config.height do
-        parsedLine[counter] := Data.change(config.screen[activeScreen].line[counter].text, counter, true);
-      Data.FinishStyledBarFrame(parsedLine, config.height, customChars);
+        if FDirectOverlay then parsedLine[counter] := Copy(FDirectLines[counter], 1, config.width)
+        else parsedLine[counter] := Data.change(config.screen[activeScreen].line[counter].text, counter, true);
+      if not FDirectOverlay then Data.FinishStyledBarFrame(parsedLine, config.height, customChars);
       for counter := 1 to config.height do
       begin
-        if config.screen[activeScreen].line[counter].center then
+        if not FDirectOverlay and config.screen[activeScreen].line[counter].center then
           parsedLine[counter] := CenterText(parsedLine[counter], config.width);
         newline[counter] := parsedLine[counter];
       end;
@@ -2105,7 +3135,7 @@ begin
 
     for h := 1 to config.height - 1 do
     begin
-      if config.screen[activeScreen].line[h].contNextLine then
+      if not FDirectOverlay and config.screen[activeScreen].line[h].contNextLine then
       begin
         newline[h + 1] := copy(newline[h], 1 + config.width, length(newline[h]));
         parsedLine[h + 1] := copy(parsedLine[h], 1 + config.width, length(parsedLine[h]));
@@ -2139,7 +3169,8 @@ begin
     // calculate scroll positions
     for counter := 1 to config.height do
     begin
-      if (not config.screen[activeScreen].line[counter].noscroll) then
+      if FDirectOverlay then ScreenLCD[counter].Caption := EscapeAmp(Copy(parsedLine[counter], 1, config.width))
+      else if (not config.screen[activeScreen].line[counter].noscroll) then
       begin
         if MilliSecondsBetween(now, scrollT) >= config.scrollPeriod then
         begin
@@ -2187,6 +3218,112 @@ begin
   // Clear removed rows on a connected receiver after reducing display height.
   for h := config.height + 1 to FRemoteLastHeight do SendRemoteRow(h, '');
   FRemoteLastHeight := config.height;
+  if Assigned(FMirror) and (config.MirrorRole = 1) then
+    FMirror.Publish(tmpline, FDisplayedGlyphs, config.width, config.height, activetheme + 1, CurrentScreen, Backlight);
+end;
+
+procedure TLCDSmartieDisplayForm.ApplyMirrorSettings;
+begin
+  if not Assigned(config) or bTerminating then Exit;
+  if not Assigned(FMirror) then FMirror := TRemoteDisplay.Create;
+  if config.MirrorRole <> 2 then ReleaseMirrorDisplay;
+  FMirror.Configure(config.MirrorRole, config.MirrorPort, config.MirrorName,
+    config.MirrorPairCode, config.FileName, config.MirrorLocalOnly);
+end;
+
+procedure TLCDSmartieDisplayForm.RenewMirrorCode;
+begin
+  if Assigned(config) and (config.MirrorRole = 1) and Assigned(FMirror) then
+    FMirror.RenewCode;
+end;
+
+function TLCDSmartieDisplayForm.MirrorStatus: TJSONObject;
+var Frame: TRemoteFrame;
+begin
+  if Assigned(FMirror) then
+  begin
+    Result := FMirror.Status;
+    if (config.MirrorRole = 2) and FMirror.Receive(Frame) then
+    begin
+      Result.Add('Width', Frame.Width);
+      Result.Add('Height', Frame.Height);
+    end;
+  end
+  else
+  begin
+    Result := TJSONObject.Create;
+    Result.Add('State', 'Disabled');
+  end;
+end;
+
+procedure TLCDSmartieDisplayForm.ReleaseMirrorDisplay;
+begin
+  if not FMirrorShowing then Exit;
+  FMirrorShowing := False;
+  if Assigned(Lcd) then backlit(Ord(FMirrorSavedBacklight));
+  UpdateExternalThemeCaption;
+  ForceDisplayFrame;
+end;
+
+function TLCDSmartieDisplayForm.RenderMirror: Boolean;
+var Frame: TRemoteFrame; Connected, Changed: Boolean;
+    Row, Col, Slot: Integer; Text: String; S: TJSONObject;
+begin
+  Connected := FMirror.Receive(Frame);
+  if not Connected and config.MirrorFallback then
+  begin
+    ReleaseMirrorDisplay;
+    Exit(False);
+  end;
+  if not FMirrorShowing then
+  begin
+    FMirrorSavedBacklight := Backlight;
+    FMirrorShowing := True;
+    TransitionTimer.Enabled := False;
+    ForceDisplayFrame;
+  end;
+  Lcd.BeginFrame;
+  Changed := False;
+  if Connected then
+  begin
+    customChars := Frame.Glyphs;
+    for Slot := 1 to 8 do
+      customCharsChanged[Slot] := customCharsChanged[Slot] or
+        not CompareMem(@FDisplayedGlyphs[Slot], @Frame.Glyphs[Slot], SizeOf(TCustomArray));
+    Changed := SendCustomChars;
+    if Backlight <> (Frame.Backlight <> 0) then
+    begin
+      backlit(Frame.Backlight);
+      Changed := True;
+    end;
+    ScreenNumberPanel.Caption := Format('R %d | %d', [Frame.Theme, Frame.Screen]);
+  end
+  else ScreenNumberPanel.Caption := 'Remote';
+  for Row := 1 to config.height do
+  begin
+    Text := StringOfChar(' ', config.width);
+    if Connected and (Row <= Frame.Height) then
+    begin
+      for Col := 1 to Min(config.width, Frame.Width) do Text[Col] := Chr(Frame.Rows[Row, Col]);
+    end
+    else if not Connected and (Row = 1) then
+    begin
+      S := FMirror.Status;
+      try
+        Text := Copy('Remote: ' + S.Get('State', 'Waiting') + Text, 1, config.width);
+      finally S.Free; end;
+    end;
+    ScreenLCD[Row].Caption := EscapeAmp(Text);
+    tmpline[Row] := Text;
+    if LastLineLCD[Row] <> Text then
+    begin
+      WriteLCDRow(Row, Text);
+      LastLineLCD[Row] := Text;
+      Changed := True;
+    end;
+  end;
+  if Changed then FinishDisplayFrame;
+  Result := True;
 end;
 
 procedure TLCDSmartieDisplayForm.UpdateTimersState(InSetupState : boolean);
@@ -2194,7 +3331,7 @@ begin
   if not InSetupState then
   begin    // We're not in setup
     // don't change timer states if we're waiting for a HD44780 to start.
-    if not frozen then
+    if not frozen and not (FDirectTemporary and FDirectHold) then
     begin
       NextScreenTimer.enabled := true; // next screen
     end;
@@ -2265,7 +3402,7 @@ begin
     FreeAndNil(SetupForm);
   end;
 
-  if bTerminating then
+  if bTerminating or (FRestoreRestartPath <> '') then
   begin
     Close;
     Exit;
@@ -2302,6 +3439,8 @@ end;
 
 procedure TLCDSmartieDisplayForm.PreviousImageClick(Sender: TObject);
 begin
+  if FDirectTemporary then EndDirectTemporary(False);
+  FDirectPermanentHold := False;
   NumberOfScreensToShift := -1;
   frozen := true;
   freeze();
@@ -2309,6 +3448,8 @@ end;
 
 procedure TLCDSmartieDisplayForm.NextScreenImageClick(Sender: TObject);
 begin
+  if FDirectTemporary then EndDirectTemporary(False);
+  FDirectPermanentHold := False;
   NumberOfScreensToShift := 1;
   frozen := true;
   freeze();
@@ -2331,6 +3472,9 @@ end;
 
 procedure TLCDSmartieDisplayForm.NextTheme1Click(Sender: TObject);
 begin
+  ReleaseExternalTheme(False);
+  if FDirectTemporary then EndDirectTemporary(False);
+  FDirectPermanentHold := False;
   activetheme := activetheme + 1;
   if activetheme = MaxThemes then activetheme := 0;
   frozen := true;
@@ -2339,6 +3483,9 @@ end;
 
 procedure TLCDSmartieDisplayForm.LastTheme1Click(Sender: TObject);
 begin
+  ReleaseExternalTheme(False);
+  if FDirectTemporary then EndDirectTemporary(False);
+  FDirectPermanentHold := False;
   activetheme := activetheme-1;
   if activetheme=-1 then activetheme := MaxThemes-1;
   frozen := true;
@@ -2347,6 +3494,8 @@ end;
 
 procedure TLCDSmartieDisplayForm.Freeze1Click(Sender: TObject);
 begin
+  if FDirectTemporary then EndDirectTemporary(False);
+  FDirectPermanentHold := False;
   freeze();
 end;
 
@@ -2594,6 +3743,20 @@ var
   Text: TScreenText;
   Sources: TGlyphSources;
   BaseGlyphs, PreviousGlyphs: TGlyphBank;
+  BlankRow: String;
+
+  procedure SendShutdownRow(ARow: Integer; const AText: String);
+  begin
+    try
+      WriteLCDRow(ARow, AText);
+    except
+      on E: Exception do
+        OutputDebugString(PChar('LCD shutdown row: ' + E.Message));
+    end;
+    SendRemoteRow(ARow, AText);
+    Sleep(20);
+  end;
+
 begin
   FDisplayReplayCount := 0;
   timerRefresh.Enabled := False;
@@ -2631,6 +3794,17 @@ begin
       for Row := 1 to config.Height do
         Text[Row] := Copy(Text[Row] + StringOfChar(' ', config.Width), 1, config.Width);
 
+      if config.ShutdownClearDisplay then
+      begin
+        // Every driver supports the existing row-writing protocol.
+        BlankRow := StringOfChar(' ', config.Width);
+        for Row := 1 to config.Height do
+          SendShutdownRow(Row, BlankRow);
+        if Assigned(Lcd) then Lcd.Flush;
+        FlushRemoteDisplay;
+        Sleep(ShutdownSettleTime);
+      end;
+
       if Assigned(Lcd) then
       try
         SendCustomChars;
@@ -2639,24 +3813,17 @@ begin
           OutputDebugString(PChar('LCD shutdown chars: ' + E.Message));
       end;
       for Row := 1 to config.Height do
-      begin
-        try
-          WriteLCDRow(Row, Text[Row]);
-        except
-          on E: Exception do
-            OutputDebugString(PChar('LCD shutdown row: ' + E.Message));
-        end;
-        SendRemoteRow(Row, Text[Row]);
-        Sleep(20);
-      end;
+        SendShutdownRow(Row, Text[Row]);
 
       if Assigned(Lcd) then
         Lcd.Flush;
       FlushRemoteDisplay;
+      if Assigned(FMirror) and (config.MirrorRole = 1) then
+        FMirror.Publish(Text, customChars, config.width, config.height, activetheme + 1, activeScreen, Backlight);
       // Older drivers have no drain export. Allow queued serial, USB and TCP writes to settle.
       Sleep(ShutdownSettleTime);
 
-      if Assigned(Lcd) then
+      if config.ShutdownBacklightOff and Assigned(Lcd) then
       begin
         Lcd.SetBacklight(False);
         Lcd.Flush;
@@ -2862,7 +4029,7 @@ var
   temp1, temp2: String;
   postStrings: TStringList;
   iTemp: Integer;
-  args: Array [0..maxArgs-1] of String;
+  args: Array [0..98] of String;
   prefix, postfix: String;
   numArgs: Cardinal;
   sSecondAction: String;
@@ -2943,8 +4110,11 @@ begin
         pos(')', sAction)-pos('EnableScreen(', sAction)-13));
       if (iTemp >= 1) and (iTemp <= MaxScreens) then
       begin
-        if (bDoAction) then
-        config.Screen[iTemp].settings.Enabled := bDoAction;
+        if bDoAction then
+        begin
+          config.ExternalScreenOverride[iTemp] := False;
+          config.Screen[iTemp].settings.Enabled := bDoAction;
+        end;
       end;
     except
       on EConvertError do begin {ignore} end;
@@ -3011,7 +4181,26 @@ begin
       data.change('$Color('+args[0]+','+args[1]+','+args[2]+')');
     end;
 
-    if (Pos('NextTheme', sAction) <> 0) then
+    if DecodeArgs(sAction, 'ShowScreen', MaxArgs, args, prefix, postfix, numArgs) then
+    begin
+      RequiredParameters(numArgs, 2, 2);
+      ExecuteDirectAction('ShowScreen', StrToInt(args[0]), StrToInt(args[1]));
+      sAction := prefix + postfix;
+    end;
+    if DecodeArgs(sAction, 'ShowTheme', MaxArgs, args, prefix, postfix, numArgs) then
+    begin
+      RequiredParameters(numArgs, 2, 2);
+      ExecuteDirectAction('ShowTheme', StrToInt(args[0]), StrToInt(args[1]));
+      sAction := prefix + postfix;
+    end;
+    if DecodeArgs(sAction, 'ReturnToPrevious', MaxArgs, args, prefix, postfix, numArgs) then
+    begin
+      RequiredParameters(numArgs, 0, 0);
+      ExecuteDirectAction('Release', 0, 0);
+      sAction := prefix + postfix;
+    end;
+
+    if not FDirectTemporary and (FExternalThemeHeld = 0) and (Pos('NextTheme', sAction) <> 0) then
     begin
       activetheme := activetheme + 1;
       if activetheme = MaxThemes then activetheme := 0;
@@ -3019,7 +4208,7 @@ begin
       freeze();
     end;
 
-    if (pos('LastTheme', sAction) <> 0) then
+    if not FDirectTemporary and (FExternalThemeHeld = 0) and (pos('LastTheme', sAction) <> 0) then
     begin
       activetheme := activetheme-1;
       if activetheme=-1 then activetheme := MaxThemes-1;
@@ -3027,21 +4216,21 @@ begin
       freeze();
     end;
 
-    if (pos('NextScreen', sAction) <> 0) then
+    if not FDirectTemporary and (pos('NextScreen', sAction) <> 0) then
     begin
       NumberOfScreensToShift := 1;
       frozen := true;
       freeze();
     end;
 
-    if (pos('LastScreen', sAction) <> 0) then
+    if not FDirectTemporary and (pos('LastScreen', sAction) <> 0) then
     begin
       NumberOfScreensToShift := -1;
       frozen := true;
       freeze();
     end;
 
-    if (pos('GotoTheme(', sAction) <> 0) then
+    if not FDirectTemporary and (FExternalThemeHeld = 0) and (pos('GotoTheme(', sAction) <> 0) then
     begin
       try
         iTemp := StrToInt(copy(sAction, pos('GotoTheme(', sAction) + 10,
@@ -3054,7 +4243,7 @@ begin
       end;
     end;
 
-    if (pos('GotoScreen(', sAction) <> 0) then
+    if not FDirectTemporary and (pos('GotoScreen(', sAction) <> 0) then
     begin
       try
         iTemp := StrToInt(copy(sAction, pos('GotoScreen(', sAction) + 11,
@@ -3067,17 +4256,17 @@ begin
       end;
     end;
 
-    if pos('FreezeScreen', sAction) <> 0 then
+    if not FDirectTemporary and (pos('FreezeScreen', sAction) <> 0) then
     begin
       if not frozen then freeze();
     end;
 
-    if pos('UnfreezeScreen', sAction) <> 0 then
+    if not FDirectTemporary and (pos('UnfreezeScreen', sAction) <> 0) then
     begin
       if frozen then freeze();
     end;
 
-    if pos('ToggleFreeze', sAction) <> 0 then
+    if not FDirectTemporary and (pos('ToggleFreeze', sAction) <> 0) then
     begin
       freeze();
     end;
@@ -3135,7 +4324,7 @@ begin
       temp1 := '';
       postStrings := TStringList.Create;
 
-      for iTemp := 1 to numargs do
+      for iTemp := 1 to Integer(numargs) - 1 do
         postStrings.Add(args[iTemp]);
 
       ActionURLThread := TActionURLThread.Create(true);
@@ -3394,6 +4583,7 @@ var
   tmpline: Array [1..MaxLines] of String;
 begin
 
+  if FMirrorShowing then Exit;
   tmpline[line] := copy (scroll(parsedLine[line], line, direction)
     + '                                                                                                    ', 1, config.width);
   ScreenLCD[line].caption := EscapeAmp(tmpline[line]);
@@ -3538,6 +4728,7 @@ begin
   else
     ScreenNumberPanel.Caption := IntToStr(activetheme + 1) + ' | ' + IntToStr(activeScreen);
 
+  UpdateExternalThemeCaption;
   data.NewScreen(True);
 
 end;
@@ -3776,7 +4967,7 @@ begin
   Result := StringReplace(sStr, '&&', '&', [rfReplaceAll])
 end;
 
-procedure TLCDSmartieDisplayForm.SetupAutoStart;
+procedure TLCDSmartieDisplayForm.SetupAutoStart(CleanupOther: Boolean);
 var
   sParameters: String;
   sShortCutName: String;
@@ -3796,17 +4987,23 @@ begin
 
   bDelete := not (config.bAutoStart or config.bAutoStartHide);
 
-  if not config.bUseTaskScheduler then
-  begin
-    try
-      CreateShortcut(sShortCutName, application.exename, sParameters, bDelete);
-    except
-      on E: Exception do; // catch this to keep lazarus debugger happy
+  try
+    if not config.bUseTaskScheduler then
+    begin
+      CreateShortcut(sShortCutName, Application.ExeName, sParameters, bDelete);
+      // Remove the other launch mechanism when we have permission to do so.
+      if CleanupOther and IsAdministrator then
+        SetupSchedulerAutoStart(sShortCutName, Application.ExeName, sParameters, config.bStartAsAdmin, True);
+    end
+    else if IsAdministrator then
+    begin
+      SetupSchedulerAutoStart(sShortCutName, Application.ExeName, sParameters, config.bStartAsAdmin, bDelete);
+      if CleanupOther then CreateShortcut(sShortCutName, Application.ExeName, sParameters, True);
     end;
-  end
-  else
-    if IsAdministrator then
-      SetupSchedulerAutoStart(sShortCutName, application.exename, sParameters, config.bStartAsAdmin, bDelete);
+  except
+    on E: Exception do
+      OutputDebugString(PChar('Automatic startup: ' + E.Message));
+  end;
 end;
 
 /// <summary>
@@ -3879,13 +5076,15 @@ procedure TLCDSmartieDisplayForm.ServerConnect(AContext: TIdContext);
 begin
   if (AContext.Connection.IOHandler is TIdSSLIOHandlerSocketBase) then
       TIdSSLIOHandlerSocketBase(AContext.Connection.IOHandler).PassThrough := false;
+  AContext.Connection.IOHandler.ReadTimeout := 5000;
   if ( AContext.Connection.IOHandler.ReadLn = config.RemoteSendPassword) then
   begin
     AContext.Connection.IOHandler.DefStringEncoding := IndyTextEncoding_ASCII;
     AContext.Connection.IOHandler.DefAnsiEncoding := IndyTextEncoding_ASCII;
     CContext := AContext;
     InterlockedExchange(FRemoteNeedsFrame, 1);
-  end;
+  end
+  else AContext.Connection.Disconnect;
 end;
 
 procedure TLCDSmartieDisplayForm.ServerExecute(AContext: TIdContext);
@@ -3899,4 +5098,3 @@ begin
 end;
 
 end.
-

@@ -1,4 +1,4 @@
-unit ULCD_DLL;
+﻿unit ULCD_DLL;
 
 interface
 
@@ -102,6 +102,8 @@ begin
   SetColorProc := GetProcAddress(MyDLL, PChar('DISPLAYDLL_SetColor'));
   if not Assigned(InitFunc) then
     raise EInOutError.Create('Missing DISPLAYDLL_Init in ' + DLLName);
+  if not Assigned(WriteProc) then
+    raise EInOutError.Create('Missing DISPLAYDLL_Write in ' + DLLName);
 
   // Even a failed initialization can have opened a socket or serial port.
   InitAttempted := True;

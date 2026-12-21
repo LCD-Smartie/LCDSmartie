@@ -8,7 +8,7 @@ uses Classes, SysUtils;
 
 type
   TPluginParameterDescription = record
-    Name, Kind, Description, DefaultValue, UnitName: String;
+    Name, Kind, Description, DefaultValue, UnitName, DefaultSettingKey: String;
     Required: Boolean;
     Choices: array of String;
   end;
@@ -24,6 +24,7 @@ type
 function ParsePluginDescription(const Text: String; Available: TStrings;
   out Functions: TPluginFunctionDescriptions): Boolean;
 function IsPluginArgumentSafe(const Value: String): Boolean;
+function BoundedJSON(const Text: String): Boolean;
 function IsPluginFunctionAlias(const Value: String): Boolean;
 function FindPluginFunctionAlias(const Functions: TPluginFunctionDescriptions;
   const Alias: String; out FunctionId: Integer): Boolean;
@@ -106,6 +107,9 @@ begin
   Result.UnitName := JSONText(Obj, 'unit', 40);
   Item := Obj.Find('required', jtBoolean);
   Result.Required := Assigned(Item) and Item.AsBoolean;
+  Value := JSONText(Obj, 'default_setting', 49);
+  if not Result.Required and IsPluginFunctionAlias(Value) then
+    Result.DefaultSettingKey := LowerCase(Value);
   Choices := Obj.Find('choices', jtArray);
   if Assigned(Choices) then
     for I := 0 to Choices.Count - 1 do

@@ -1,4 +1,4 @@
-unit UData;
+﻿unit UData;
 
 {$MODE Delphi}
 
@@ -28,7 +28,7 @@ unit UData;
 interface
 
 uses
-  Classes, SysUtils, UDataEmail, Math, UConfig, SyncObjs, UPluginHost, UPluginDescription;
+  Classes, SysUtils, UDataEmail, Math, UConfig, SyncObjs, UPluginHost, UPluginDescription, UPluginSettings;
 
 type
   TPluginCacheEntry = class
@@ -81,6 +81,7 @@ type
     property PreviewMode: Boolean read IsPreviewMode;
     // other variables
     procedure ResolveOtherVariables(var line: String);
+    procedure ResolveDirectVariables(var Line: String);
     procedure ResolveTimeVariable(var line: String);
     procedure ResolveStringFunctionVariables(var line: String);
     procedure ResolveStyledBars(var Line: String);
@@ -99,7 +100,7 @@ type
     cLastKeyPressed: Char;
     storage: TDataStorage;
     procedure EvaluatePreview(const ScreenData: UConfig.TScreen; ScreenNumber, Width, Height: Integer;
-      Flash, RefreshPlugins: Boolean; var Glyphs: TGlyphBank; out Lines: TScreenText; out Unavailable: Boolean);
+      Flash, RefreshPlugins: Boolean; var Glyphs: TGlyphBank; out Lines: TScreenText; out Unavailable: Boolean; DraftConfig: TConfig = nil);
     procedure EvaluateActionValue(const Expression: String; PreviewOnly: Boolean; out Value, Diagnostic: String);
     procedure BeginStyledBarFrame(const Sources: TGlyphSources);
     procedure FinishStyledBarFrame(var Lines: TScreenText; Height: Integer; var Glyphs: TGlyphBank);
@@ -117,10 +118,16 @@ type
     function GetPluginDemos(dllName: string) : String;
     function GetPluginFunctions(const Name: String): String;
     function GetPluginDescription(const Name: String): String;
+    function GetPluginSettings(const Name: String; out Definitions: TPluginSettingDefinitions;
+      out Values: TPluginSettingValues; out Warning: String): Boolean;
+    function ApplyPluginSettings(const Name: String; const Values: TPluginSettingValues;
+      out ErrorText: String): Boolean;
+    function TryCachedPluginDescriptions(const Name: String; out Descriptions: TPluginFunctionDescriptions): Boolean;
     function GetPluginFunctionDescriptions(const Name: String;
       out Descriptions: TPluginFunctionDescriptions): Boolean;
     function GetPluginArch(dllName: string) : integer;
     function GetPluginStatus(const Name: String): String;
+    function TryPluginStatusSnapshot(Values: TStrings): Boolean;
     function PluginDiagnostics: String;
     function PluginDirect(const Name: String): Boolean;
     procedure SetPluginDirect(const Name: String; Direct: Boolean);
@@ -144,7 +151,11 @@ uses
   UMain, UUtils,
   DataThread, UDataNetwork, UDataDisk, UDataGame, UDataSystem,
   UDataBoinc,  UDataFolding, UDataRSS, UDataDNet,
-  UDataWinamp, UDataSender, UDataPerf;
+  UDataWinamp, UDataSender, UDataPerf, UDirectControl, UExternalJson;
+
+threadvar
+  ActivePluginDepth: Integer;
+  ActivePluginKeys: array[1..32] of String;
 
 ///////////////////////////////////////////////////////////////////////////////
 ///////////////////////////////////////////////////////////////////////////////
@@ -166,7 +177,10 @@ begin
 //  if status <> 0 then
 //     raise Exception.Create('WSAStartup failed');
 
-  FPlugins := TPluginManager.Create(ExtractFilePath(Application.ExeName) + 'plugins');
+  if Assigned(Config) then
+    FPlugins := TPluginManager.Create(ExtractFilePath(Application.ExeName) + 'plugins',
+      Config.PluginSettings, Config.Save)
+  else FPlugins := TPluginManager.Create(ExtractFilePath(Application.ExeName) + 'plugins');
   FPluginCache := TStringList.Create;
   FPluginCache.CaseSensitive := True;
   FPluginCache.Sorted := True;
@@ -292,10 +306,11 @@ begin
 end;
 
 const
-  // Original glyph rows from barra functions 1, 2, 3, 5 and 7.
+  // Barra-inspired styles 1..8 use glyph rows from functions 1, 2, 3, 5, 7, 6, 8 and 13.
+  // Styles 9 and 10 add original ramp and diamond patterns.
   // https://github.com/Limbos-goodies-for-LCDSmartie/barra
   // Index 0 is empty; indices 1..5 represent filled pixel columns.
-  StyledBarCount = 5;
+  StyledBarCount = 10;
   StyledBarGlyphs: array[1..StyledBarCount, 0..5] of TCustomArray = (
     ((0,31,0,0,0,0,31,0), (0,31,0,16,16,0,31,0),
      (0,31,0,24,24,0,31,0), (0,31,0,28,28,0,31,0),
@@ -311,8 +326,29 @@ const
      (0,0,12,10,20,10,21,0), (0,0,21,10,21,10,21,0)),
     ((31,0,31,0,31,0,31,0), (31,16,31,0,31,16,31,0),
      (31,24,31,0,31,24,31,0), (31,28,31,0,31,28,31,0),
-     (31,30,31,0,31,30,31,0), (31,31,31,0,31,31,31,0)));
-  StyledBarNames: array[1..StyledBarCount] of String = ('$Bar1', '$Bar2', '$Bar3', '$Bar4', '$Bar5');
+     (31,30,31,0,31,30,31,0), (31,31,31,0,31,31,31,0)),
+    // 6: wide outer rails
+    ((31,0,0,0,0,0,0,31), (31,0,16,16,16,16,0,31),
+     (31,0,24,24,24,24,0,31), (31,0,28,28,28,28,0,31),
+     (31,0,30,30,30,30,0,31), (31,0,31,31,31,31,0,31)),
+    // 7: centre rail
+    ((0,0,0,0,31,0,0,0), (0,0,0,16,31,16,0,0),
+     (0,0,0,24,31,24,0,0), (0,0,0,28,31,28,0,0),
+     (0,0,0,30,31,30,0,0), (0,0,0,31,31,31,0,0)),
+    // 8: solid tailless bar
+    ((0,0,0,0,0,0,0,0), (0,0,16,16,16,16,0,0),
+     (0,0,24,24,24,24,0,0), (0,0,28,28,28,28,0,0),
+     (0,0,30,30,30,30,0,0), (0,0,31,31,31,31,0,0)),
+    // 9: rising ramp with a dotted base
+    ((0,0,0,0,0,0,21,0), (0,0,0,0,0,16,21,0),
+     (0,0,0,0,8,24,29,0), (0,0,0,4,12,28,29,0),
+     (0,0,2,6,14,30,31,0), (0,1,3,7,15,31,31,0)),
+    // 10: diamond-shaped cells
+    ((0,0,0,0,0,0,0,0), (0,0,0,16,16,0,0,0),
+     (0,0,8,24,24,8,0,0), (0,4,12,28,28,12,4,0),
+     (0,4,14,30,30,14,4,0), (0,4,14,31,31,14,4,0)));
+  StyledBarNames: array[1..StyledBarCount] of String =
+    ('$Bar1', '$Bar2', '$Bar3', '$Bar4', '$Bar5', '$Bar6', '$Bar7', '$Bar8', '$Bar9', '$Bar10');
 
 function HasStyledBar(const Line: String): Boolean;
 var Style: Integer;
@@ -373,34 +409,36 @@ begin
   end;
 end;
 
+function AllocateStyledGlyph(Style, Amount: Integer; var Bank: TGlyphBank;
+  var Reserved: TBarGlyphSlots; const Owners: TGlyphOwners): Integer;
+var I: Integer; Owner: TGlyphOwner;
+begin
+  for I := 1 to 8 do
+    if (Reserved[I] or (Owners[I] <> goEmpty)) and
+      CompareMem(@Bank[I], @StyledBarGlyphs[Style, Amount], SizeOf(TCustomArray)) then
+    begin
+      Reserved[I] := True;
+      Exit(I);
+    end;
+  // Prefer empty slots, then borrow unreferenced global and screen chars.
+  // Inline and plugin definitions are fixed and can never be borrowed.
+  for Owner := goEmpty to goScreen do
+    for I := 1 to 8 do
+      if not Reserved[I] and (Owners[I] = Owner) then
+      begin
+        Reserved[I] := True;
+        Bank[I] := StyledBarGlyphs[Style, Amount];
+        Exit(I);
+      end;
+  Result := 0;
+end;
+
 function RenderStyledBar(Style, Width, Filled: Integer; UseCustom: Boolean;
   var Glyphs: TGlyphBank; var UsedSlots: TBarGlyphSlots; const Owners: TGlyphOwners): String;
 var Count: Integer;
   function TryRender(PixelCount: Integer; out Text: String): Boolean;
   var Bank: TGlyphBank; Reserved: TBarGlyphSlots; Slot, Cell, Pixels: Integer;
       Mapping: array[0..5] of Integer;
-    function AllocateGlyph(Amount: Integer): Integer;
-    var I: Integer; Owner: TGlyphOwner;
-    begin
-      for I := 1 to 8 do
-        if (Reserved[I] or (Owners[I] <> goEmpty)) and
-          CompareMem(@Bank[I], @StyledBarGlyphs[Style, Amount], SizeOf(TCustomArray)) then
-        begin
-          Reserved[I] := True;
-          Exit(I);
-        end;
-      // Prefer unused slots, then borrow unreferenced global and screen chars.
-      // Inline and plugin definitions are fixed and can never be borrowed.
-      for Owner := goEmpty to goScreen do
-        for I := 1 to 8 do
-          if not Reserved[I] and (Owners[I] = Owner) then
-          begin
-            Reserved[I] := True;
-            Bank[I] := StyledBarGlyphs[Style, Amount];
-            Exit(I);
-          end;
-      Result := 0;
-    end;
   begin
     Text := '';
     Bank := Glyphs;
@@ -409,7 +447,8 @@ var Count: Integer;
     for Cell := 0 to Width - 1 do
     begin
       Pixels := EnsureRange(PixelCount - Cell * 5, 0, 5);
-      if Mapping[Pixels] = 0 then Mapping[Pixels] := AllocateGlyph(Pixels);
+      if Mapping[Pixels] = 0 then
+        Mapping[Pixels] := AllocateStyledGlyph(Style, Pixels, Bank, Reserved, Owners);
       Slot := Mapping[Pixels];
       if Slot = 0 then Exit(False);
       Text := Text + Chr(Slot - 1);
@@ -441,14 +480,13 @@ begin
 end;
 
 function RenderLegacyBar(SpaceCount, Filled: Integer): String;
-var Cell: Integer;
 begin
   if Filled > SpaceCount then Filled := SpaceCount;
   Result := '';
-  for Cell := 1 to Filled div 3 do Result := Result + #255;
+  Result := StringOfChar(#255, Max(0, Filled div 3));
   if Filled mod 3 = 1 then Result := Result + Chr(131);
   if Filled mod 3 = 2 then Result := Result + Chr(132);
-  for Cell := 1 to Round(SpaceCount / 3) - Length(Result) do Result := Result + '_';
+  Result := Result + StringOfChar('_', Max(0, Round(SpaceCount / 3) - Length(Result)));
 end;
 
 function BuildBarSample(Style, Percent, Width: Integer; out Glyphs: TGlyphBank): String;
@@ -515,10 +553,20 @@ begin
 end;
 
 procedure TData.FinishStyledBarFrame(var Lines: TScreenText; Height: Integer; var Glyphs: TGlyphBank);
-var Row: Integer; Pending: Boolean;
+var Row, Style, Amount: Integer; Pending, CompletePalette: Boolean;
+    Styles: array[1..StyledBarCount] of Boolean;
+    Palette: TGlyphBank;
+    PaletteReserved: TBarGlyphSlots;
 begin
   Pending := False;
-  for Row := 1 to Height do if HasStyledBar(Lines[Row]) then Pending := True;
+  FillChar(Styles, SizeOf(Styles), 0);
+  for Row := 1 to Height do
+    for Style := Low(StyledBarNames) to High(StyledBarNames) do
+      if Pos(StyledBarNames[Style] + '(', Lines[Row]) > 0 then
+      begin
+        Styles[Style] := True;
+        Pending := True;
+      end;
   BarCollecting := False;
   if not Pending then
   begin
@@ -528,12 +576,34 @@ begin
   // All data and inline definitions have been evaluated before allocating CGRAM.
   for Row := 1 to Height do ReserveBarReferences(Lines[Row]);
   BarGlyphs := Glyphs;
+  // Reserve every fill pattern of the styles used in this frame, in a fixed
+  // order. Changing a meter value then changes only the text, not CGRAM.
+  // Commit only if the entire palette fits; mixed styles or explicit glyphs
+  // can require the existing on-demand allocation and capacity fallback.
+  Palette := BarGlyphs;
+  PaletteReserved := BarReserved;
+  CompletePalette := True;
+  for Style := Low(StyledBarNames) to High(StyledBarNames) do
+    if Styles[Style] then
+      for Amount := 0 to 5 do
+        if AllocateStyledGlyph(Style, Amount, Palette, PaletteReserved, BarOwners) = 0 then
+          CompletePalette := False;
+  if CompletePalette then
+  begin
+    BarGlyphs := Palette;
+    BarReserved := PaletteReserved;
+  end;
   BarRendering := True;
   try
     for Row := 1 to Height do
       if HasStyledBar(Lines[Row]) and BeginScreenErrorEvaluation then
       try
-        ResolveStringFunctionVariables(Lines[Row]);
+        try
+          ResolveStringFunctionVariables(Lines[Row]);
+          CheckScreenEvaluation(Lines[Row]);
+        except
+          on E: Exception do Lines[Row] := PrintException('[Data: ' + E.Message + ']');
+        end;
       finally
         EndScreenErrorEvaluation(Lines[Row], True);
       end;
@@ -627,7 +697,7 @@ begin
 end;
 
 procedure TData.EvaluatePreview(const ScreenData: UConfig.TScreen; ScreenNumber, Width, Height: Integer;
-  Flash, RefreshPlugins: Boolean; var Glyphs: TGlyphBank; out Lines: TScreenText; out Unavailable: Boolean);
+  Flash, RefreshPlugins: Boolean; var Glyphs: TGlyphBank; out Lines: TScreenText; out Unavailable: Boolean; DraftConfig: TConfig);
 var
   Row: Integer;
   Sources: TGlyphSources;
@@ -643,7 +713,8 @@ begin
   PreviewRefreshedKeys.Clear;
   PreviewGlyphs := Glyphs;
   PreviewDepth := 0;
-  config.ResolveGlyphsForScreen(ScreenData, BaseGlyphs, Sources);
+  if Assigned(DraftConfig) then DraftConfig.ResolveGlyphsForScreen(ScreenData, BaseGlyphs, Sources)
+  else config.ResolveGlyphsForScreen(ScreenData, BaseGlyphs, Sources);
   BeginStyledBarFrame(Sources);
   try
     for Row := 1 to Height do
@@ -720,7 +791,7 @@ function TData.change(line: String; qstattemp: Integer = 1;
 label
   endChange;
 var
-  Loop, GameScreen: Integer;
+  Loop, GameScreen, DirectIndex: Integer;
 begin
   if PreviewMode then
   begin
@@ -738,6 +809,13 @@ begin
   end;
   try
   try
+      CheckScreenEvaluation(Line);
+      for DirectIndex := 1 to 32 do
+        Line := StringReplace(Line, '$(direct' + IntToStr(DirectIndex) + ')',
+          '$DirectEval(' + IntToStr(DirectIndex) + ')', [rfReplaceAll, rfIgnoreCase]);
+      Line := StringReplace(Line, '$(directact)', '$DirectEval(Command)', [rfReplaceAll, rfIgnoreCase]);
+      Line := StringReplace(Line, '$(directscr)', '$DirectEval(Screen)', [rfReplaceAll, rfIgnoreCase]);
+      Line := StringReplace(Line, '$(directtheme)', '$DirectEval(Theme)', [rfReplaceAll, rfIgnoreCase]);
       if PreviewMode and not ActionValuePreview then SuppressPreviewExternalVariables(Line);
       for Loop := 0 to DataThreads.Count-1 do begin
         if TObject(DataThreads[Loop]) is TGameDataThread then
@@ -751,6 +829,7 @@ begin
         if (Pos('$', line) = 0) then goto endChange;
       end;
 
+      ResolveDirectVariables(Line);
       ResolvePluginVariables(line, qstattemp, bCacheResults);
       if (Pos('$', line) = 0) then goto endChange;
       ResolveOtherVariables(Line);
@@ -765,6 +844,7 @@ endChange:
   // Styled bars must wait until all screen rows have revealed their custom chars.
   if not (BarCollecting and HasStyledBar(Line)) then
     ResolveStringFunctionVariables(Line); // only do these after all others resolved
+  CheckScreenEvaluation(Line);
   except
     on E: Exception do
     begin
@@ -808,6 +888,97 @@ end;
 ////                                                                       ////
 ///////////////////////////////////////////////////////////////////////////////
 ///////////////////////////////////////////////////////////////////////////////
+
+procedure TData.ResolveDirectVariables(var Line: String);
+var Args: array[1..MaxArgs] of String; Prefix, Postfix, Value, Remaining, Processed, RemainingValue: String; Count: Cardinal;
+  function NestedArgument(const Before: String): Boolean;
+  var I, J, Depth: Integer; Name: String;
+  begin
+    // These functions evaluate their arguments with change(). Let that inner
+    // evaluation retrieve Direct data after the enclosing arguments are split.
+    I := 1;
+    Depth := 0;
+    while I <= Length(Before) do
+    begin
+      if Depth > 0 then
+      begin
+        case Before[I] of
+          '(': Inc(Depth);
+          ')': Dec(Depth);
+        end;
+      end
+      else if Before[I] = '$' then
+      begin
+        J := I + 1;
+        while (J <= Length(Before)) and (Before[J] in ['A'..'Z', 'a'..'z', '0'..'9']) do Inc(J);
+        if (J <= Length(Before)) and (Before[J] = '(') then
+        begin
+          Name := Copy(Before, I, J - I);
+          if (Name = '$dll') or (Name = '$Add') or (Name = '$Sub') or (Name = '$Mul') or
+             (Name = '$Div') or (Name = '$Round') or (Name = '$Count') or (Name = '$Store') or
+             (Name = '$Fetch') or (Name = '$Center') or (Name = '$Chr') or (Name = '$Fill') or
+             (Name = '$Color') or (Name = '$Bar') or HasStyledBar(Name + '(') or (Name = '$File') or
+             (Name = '$LogFile') or (Name = '$MObutton') then
+          begin Depth := 1; I := J; end;
+        end;
+      end;
+      Inc(I);
+    end;
+    Result := Depth > 0;
+  end;
+begin
+  if Pos('$DirectEval(', Line) > 0 then
+  begin
+    Remaining := Line;
+    Processed := '';
+    while DecodeArgs(Remaining, '$DirectEval', MaxArgs, Args, Prefix, Postfix, Count) do
+    begin
+      if NestedArgument(Processed + Prefix) then
+        Processed := Processed + Copy(Remaining, 1, Length(Remaining) - Length(Postfix))
+      else
+      begin
+        RequiredParameters(Count, 1, 1);
+        Value := ExternalDirectValue(Trim(Args[1]), Config.DirectEnabled, Config.JsonEnabled);
+        if Args[1] = 'Command' then
+        begin
+          if Value <> '1' then Value := '0';
+        end
+        else if Args[1] = 'Theme' then
+        begin
+          if Value = '' then Value := '0';
+        end
+        else if Pos('$', Value) > 0 then Value := change(Value);
+        Processed := Processed + Prefix + EscapeScreenLiterals(Value);
+      end;
+      Remaining := Postfix;
+      CheckScreenEvaluation(Processed + Remaining);
+    end;
+    Line := Processed + Remaining;
+  end;
+  if Pos('$Direct(', Line) = 0 then Exit;
+  Remaining := Line;
+  Processed := '';
+  while DecodeArgs(Remaining, '$Direct', MaxArgs, Args, Prefix, Postfix, Count) do
+  begin
+    if NestedArgument(Processed + Prefix) then
+      Processed := Processed + Copy(Remaining, 1, Length(Remaining) - Length(Postfix))
+    else
+    begin
+      try
+        RequiredParameters(Count, 1, 1);
+        Value := Trim(Args[1]);
+        if Value = '' then raise Exception.Create('Missing Direct value name');
+        if Config.JsonEnabled and JsonExternalValue(Value, RemainingValue) then
+          Processed := Processed + Prefix + EscapeScreenLiterals(RemainingValue)
+        else
+          Processed := Processed + Prefix + EscapeScreenLiterals(DirectValue(Value, Config.DirectLegacy or Config.DirectEnabled));
+      except on E: Exception do Processed := Processed + Prefix + PrintException('[Direct: ' + E.Message + ']'); end;
+    end;
+    Remaining := Postfix;
+    CheckScreenEvaluation(Processed + Remaining);
+  end;
+  Line := Processed + Remaining;
+end;
 
 procedure TData.ResolveOtherVariables(var line: String);
 var
@@ -1024,6 +1195,7 @@ var
 begin
   while pos('$Time(', line) <> 0 do
   begin
+    CheckScreenEvaluation(Line, '$Time');
     StartPos := Pos('$Time(', Line);
     EndPos := PosEx(')', Line, StartPos + 6);
     try
@@ -1058,6 +1230,7 @@ begin
   iPos1 :=  pos('$CustomChar(', line);
   while (iPos1 <> 0) do
   begin
+    CheckScreenEvaluation(Line, '$CustomChar');
     try
       iPos2 := PosEx(')', line, iPos1+12);
       if (iPos2 = 0) then
@@ -1090,6 +1263,7 @@ begin
 
   while (pos('$Flash(', line) <> 0) and not (BarCollecting and HasStyledBar(Line)) do
   begin
+    CheckScreenEvaluation(Line, '$Flash');
     try
       iPos1 := Pos('$Flash(', Line);
       iPos2 := PosEx('$)$', Line, iPos1 + 7);
@@ -1160,6 +1334,7 @@ begin
   iPos1 := pos('$Right(', line);
   while iPos1 <> 0 do
   begin
+    CheckScreenEvaluation(Line, '$Right');
     try
       iPos2 := PosEx(',$', line, iPos1+1);
       if (iPos2 = 0) then
@@ -1170,6 +1345,7 @@ begin
         raise Exception.Create('Missing "%)"');
 
       spacecount := StrToIntN(line, iPos2 + 2, iPos3-(iPos2+2));
+      if spacecount > 65535 then raise Exception.Create('Column number exceeds 65535');
       Delete(line, iPos2, (iPos3+2)-iPos2);
       Delete(line, iPos1, 7);
       if (spacecount >  iPos2-(iPos1+7)) then
@@ -1197,6 +1373,7 @@ begin
         if PreviewMode then spacecount := PreviewWidth else spacecount := config.width;
       end
       else spacecount := StrToInt(change(args[2]));
+      if spacecount > 65535 then raise Exception.Create('Column number exceeds 65535');
       if PreviewMode then spacecount := EnsureRange(spacecount, 0, MaxCols);
 
       line := prefix + CenterText(change(args[1]), spacecount) + postfix;
@@ -1221,7 +1398,11 @@ begin
   begin
     try
       RequiredParameters(numargs, 1, 1);
-      spacecount := StrToInt(change(args[1]));
+      if not TryStrToInt(change(args[1]), spacecount) then
+        raise Exception.Create('Expected a column number');
+      // Allow long scrolling text without allocating an unbounded string.
+      if spacecount > 65535 then
+        raise Exception.Create('Column number exceeds 65535');
       if PreviewMode then spacecount := EnsureRange(spacecount, 0, MaxCols);
       spaceline := '';
 
@@ -1240,7 +1421,9 @@ begin
   begin
     try
       RequiredParameters(numargs, 3, 3);
-      spacecount := strtoint(change(args[3]))*3;
+      spacecount := StrToInt(change(args[3]));
+      if spacecount > 65535 then raise Exception.Create('Bar width exceeds 65535');
+      spacecount := Max(0, spacecount) * 3;
       if PreviewMode then spacecount := EnsureRange(spacecount, 0, MaxCols * 3);
 
       if (StrToFloat(change(args[2]), localeFormat) <> 0) then
@@ -1290,38 +1473,46 @@ begin
       if hdcounter > 4 then
         raise Exception.Create('Too many log file commands');
 
+      RequiredParameters(numargs, 2, 2);
       sFileloc := change(args[1]);
+      if sFileloc = '' then raise Exception.Create('Missing file name');
       if (sFileloc[1] = '"') and (sFileloc[Length(sFileLoc)] = '"') then
         sFileloc := copy(sFileloc, 2, Length(sFileloc)-2);
 
       if (not FileExists(sFileloc)) then
         raise Exception.Create('No such file');
 
-      RequiredParameters(numargs, 2, 2);
       iFileline := StrToInt(change(args[2]));
 
       if iFileline > 3 then iFileline := 3;
       if iFileline < 0 then iFileline := 0;
 
       FileStream := TFileStream.Create(sFileloc, fmOpenRead or fmShareDenyNone);
-      iBytesToRead := 1024;
-      if (FileStream.Size < iBytesToRead) then
-        iBytesToRead := FileStream.Size;
-      SetLength(spaceline, iBytesToRead);
-
-      FileStream.Seek(-1 * iBytesToRead, soFromEnd);
-      FileStream.ReadBuffer(spaceline[1], iBytesToRead);
-      FileStream.Free;
+      try
+        iBytesToRead := 1024;
+        if FileStream.Size < iBytesToRead then iBytesToRead := FileStream.Size;
+        if iBytesToRead = 0 then raise Exception.Create('File is empty');
+        SetLength(spaceline, iBytesToRead);
+        FileStream.Seek(-iBytesToRead, soFromEnd);
+        FileStream.ReadBuffer(spaceline[1], iBytesToRead);
+      finally
+        FileStream.Free;
+      end;
 
       Lines := TStringList.Create;
-      Lines.Text := spaceline;
-      spaceline := stripspaces(lines[lines.count - iFileline]);
+      try
+        Lines.Text := spaceline;
+        i := Lines.Count - Max(1, iFileline);
+        if (i < 0) or (i >= Lines.Count) then raise Exception.Create('Line not available');
+        spaceline := stripspaces(Lines[i]);
+      finally
+        Lines.Free;
+      end;
       if (pos('] ', spaceline) <> 0) then
         spaceline := copy(spaceline, pos('] ', spaceline) + 2, length(spaceline));
 
       for i := 0 to 7 do spaceline := StringReplace(spaceline, chr(i), '',
         [rfReplaceAll]);
-      Lines.Free;
       line := prefix + spaceline + postfix;
     except
       on E: Exception do line := prefix + PrintException('[LogFile: '
@@ -1331,19 +1522,27 @@ begin
 
   while decodeArgs(line, '$File', maxArgs, args, prefix, postfix, numargs) do
   begin
-    sFileloc := change(args[1]);
-    if (sFileloc[1] = '"') and (sFileloc[Length(sFileLoc)] = '"') then
-      sFileloc := copy(sFileloc, 2, Length(sFileloc)-2);
-
     try
       RequiredParameters(numargs, 2, 2);
+      sFileloc := change(args[1]);
+      if sFileloc = '' then raise Exception.Create('Missing file name');
+      if (sFileloc[1] = '"') and (sFileloc[Length(sFileLoc)] = '"') then
+        sFileloc := copy(sFileloc, 2, Length(sFileloc)-2);
       iFileline := StrToInt(change(args[2]));
       if (not FileExists(sFileloc)) then
         raise Exception.Create('No such file');
       assignfile(fFile3, sFileloc);
       reset(fFile3);
-      for counter3 := 1 to iFileline do readln(fFile3, line3);
-      closefile(fFile3);
+      try
+        line3 := '';
+        for counter3 := 1 to iFileline do
+        begin
+          if EOF(fFile3) then raise Exception.Create('Line not available');
+          ReadLn(fFile3, line3);
+        end;
+      finally
+        CloseFile(fFile3);
+      end;
       line := prefix + line3 + postfix;
     except
       on E: Exception do line := prefix + PrintException('[File: '
@@ -1439,7 +1638,7 @@ procedure TData.ResolvePluginVariables(var Line: String; qstattemp: Integer;
   bCacheResults: Boolean);
 var Args: array[1..MaxArgs] of String; Prefix, Postfix, Answer, Key, PluginName, A, B,
     FunctionToken, AliasError: String;
-    NumArgs, ExpectedGeneration: Cardinal; PluginIndex, Func: Integer;
+    NumArgs, ExpectedGeneration: Cardinal; PluginIndex, Func, ActiveIndex: Integer;
 begin
   while DecodeArgs(Line, '$dll', MaxArgs, Args, Prefix, Postfix, NumArgs) do
   begin
@@ -1453,6 +1652,12 @@ begin
         if Func = 0 then Func := 10;
         A := change(Args[3], qstattemp);
         B := change(Args[4], qstattemp);
+        if (config.DirectLegacy or config.JsonEnabled) and SameText(NormalizePluginName(PluginName), 'direct.dll') and
+           LegacyDirectValue(Func, A, B, Answer, config.DirectLegacy, config.JsonEnabled) then
+        begin
+          Line := Prefix + ResolvePluginAnswer(Answer, qstattemp) + Postfix;
+          Continue;
+        end;
         PluginIndex := FindPlugin(PluginName);
       end
       else
@@ -1472,33 +1677,47 @@ begin
         B := change(Args[4], qstattemp);
       end;
       Key := PluginCacheKey(PluginIndex, Func, A, B);
-      if PreviewMode then
-      begin
-        if PreviewRefreshPlugins and (PreviewRefreshedKeys.IndexOf(Key) < 0) then
+      for ActiveIndex := 1 to ActivePluginDepth do
+        if ActivePluginKeys[ActiveIndex] = Key then
+          raise Exception.Create('Recursive plugin call: ' + PluginName + ' function ' + IntToStr(Func));
+      // Leave room for evaluation of the next call's arguments.
+      if (ActivePluginDepth >= High(ActivePluginKeys) - 2) or
+         (PreviewMode and (ActivePluginDepth >= 10)) then
+        raise Exception.Create('Plugin nesting limit exceeded');
+      Inc(ActivePluginDepth);
+      ActivePluginKeys[ActivePluginDepth] := Key;
+      try
+        if PreviewMode then
         begin
-          PreviewRefreshedKeys.Add(Key);
-          Answer := CallPlugin(PluginIndex, Func, A, B, ExpectedGeneration);
-          RememberPreviewPluginResult(Key, Answer, PluginIndex, ExpectedGeneration);
+          if PreviewRefreshPlugins and (PreviewRefreshedKeys.IndexOf(Key) < 0) then
+          begin
+            PreviewRefreshedKeys.Add(Key);
+            Answer := CallPlugin(PluginIndex, Func, A, B, ExpectedGeneration);
+            RememberPreviewPluginResult(Key, Answer, PluginIndex, ExpectedGeneration);
+          end
+          else if not FindPreviewPluginResult(Key, PluginIndex, Answer, ExpectedGeneration) then
+          begin
+            PreviewUnavailable := True;
+            Answer := '[plugin]';
+          end;
         end
-        else if not FindPreviewPluginResult(Key, PluginIndex, Answer, ExpectedGeneration) then
+        else
         begin
-          PreviewUnavailable := True;
-          Answer := '[plugin]';
+          if bCacheResults then Answer := ScreenPluginValue(PluginIndex, Func, A, B, Key, ExpectedGeneration)
+          else Answer := CallPlugin(PluginIndex, Func, A, B, ExpectedGeneration);
+          RememberPreviewPluginResult(Key, Answer, PluginIndex, ExpectedGeneration);
         end;
-      end
-      else
-      begin
-        if bCacheResults then Answer := ScreenPluginValue(PluginIndex, Func, A, B, Key, ExpectedGeneration)
-        else Answer := CallPlugin(PluginIndex, Func, A, B, ExpectedGeneration);
-        RememberPreviewPluginResult(Key, Answer, PluginIndex, ExpectedGeneration);
+        if IsPluginDiagnostic(Answer) then
+        begin
+          if PreviewMode then PreviewUnavailable := True;
+          Answer := PrintException(Answer);
+        end
+        else Answer := ResolvePluginAnswer(Answer, qstattemp);
+        Line := Prefix + Answer + Postfix;
+      finally
+        ActivePluginKeys[ActivePluginDepth] := '';
+        Dec(ActivePluginDepth);
       end;
-      if IsPluginDiagnostic(Answer) then
-      begin
-        if PreviewMode then PreviewUnavailable := True;
-        Answer := PrintException(Answer);
-      end
-      else Answer := ResolvePluginAnswer(Answer, qstattemp);
-      Line := Prefix + Answer + Postfix;
     except on E: Exception do
       Line := Prefix + PrintException('[Dll: ' + CleanString(E.Message) + ']') + Postfix;
     end;
@@ -1565,6 +1784,28 @@ begin
   if IsPluginDiagnostic(Result) then Result := '';
 end;
 
+function TData.GetPluginSettings(const Name: String; out Definitions: TPluginSettingDefinitions;
+  out Values: TPluginSettingValues; out Warning: String): Boolean;
+begin
+  Result := FPlugins.GetSettings(FindPlugin(Name), Definitions, Values, Warning);
+end;
+
+function TData.ApplyPluginSettings(const Name: String; const Values: TPluginSettingValues;
+  out ErrorText: String): Boolean;
+begin
+  Result := FPlugins.ApplySettings(FindPlugin(Name), Values, ErrorText);
+  // A changed settings generation invalidates cached screen and preview values,
+  // even when a rejected change had to restart the worker with its old settings.
+  ClearPluginCache;
+  ClearPreviewPluginCache;
+end;
+
+function TData.TryCachedPluginDescriptions(const Name: String;
+  out Descriptions: TPluginFunctionDescriptions): Boolean;
+begin
+  Result := FPlugins.TryCachedDescriptions(Name, Descriptions);
+end;
+
 function TData.GetPluginFunctionDescriptions(const Name: String;
   out Descriptions: TPluginFunctionDescriptions): Boolean;
 begin
@@ -1581,6 +1822,11 @@ end;
 function TData.GetPluginStatus(const Name: String): String;
 begin
   Result := FPlugins.Status(Name);
+end;
+
+function TData.TryPluginStatusSnapshot(Values: TStrings): Boolean;
+begin
+  Result := FPlugins.TryStatusSnapshot(Values);
 end;
 
 function TData.PluginDiagnostics: String;

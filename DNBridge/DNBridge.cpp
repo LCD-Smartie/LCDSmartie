@@ -162,6 +162,34 @@ extern "C" {
         } catch (Exception^ error) { return Result(DescribeError(error)); }
     }
 
+    __declspec(dllexport) char* __stdcall BridgeSettings(int id)
+    {
+        try {
+            Plugin^ plugin = GetPlugin(id);
+            MethodInfo^ schema = Method(plugin->type, "SmartieSettings", 0);
+            MethodInfo^ configure = Method(plugin->type, "SmartieConfigure", 1);
+            if (schema == nullptr || configure == nullptr ||
+                schema->ReturnType != String::typeid || configure->ReturnType != String::typeid ||
+                schema->ContainsGenericParameters || configure->ContainsGenericParameters)
+                return Result("");
+            return Result(safe_cast<String^>(schema->Invoke(plugin->instance, nullptr)));
+        } catch (Exception^) { return Result("[Exception: Plugin settings discovery failed]"); }
+    }
+
+    __declspec(dllexport) char* __stdcall BridgeConfigure(int id, const char* json)
+    {
+        try {
+            Plugin^ plugin = GetPlugin(id);
+            MethodInfo^ configure = Method(plugin->type, "SmartieConfigure", 1);
+            if (configure == nullptr || configure->ReturnType != String::typeid ||
+                configure->ContainsGenericParameters)
+                return Result("[Exception: Plugin settings are not supported]");
+            array<Object^>^ args = gcnew array<Object^>(1);
+            args[0] = Decode(json);
+            return Result(safe_cast<String^>(configure->Invoke(plugin->instance, args)));
+        } catch (Exception^) { return Result("[Exception: Plugin configuration failed]"); }
+    }
+
     __declspec(dllexport) char* __stdcall BridgeFunctions(int id)
     {
         try {

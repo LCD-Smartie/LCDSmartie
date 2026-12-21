@@ -9,4 +9,7 @@
     <EnableDynamicLoading Condition="'$(TargetFramework)' == 'net10.0'">true</EnableDynamicLoading>
   </PropertyGroup>
   <ItemGroup><Compile Include="Class1.vb" /></ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
+    <Reference Include="System.Runtime.Serialization" />
+  </ItemGroup>
 </Project>

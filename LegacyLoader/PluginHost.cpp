@@ -11,7 +11,7 @@
 // byte strings; native plugin parameters retain the historical PChar encoding.
 constexpr uint32_t ProtocolVersion = 2;
 constexpr size_t Capacity = 65536;
-enum Operation : uint32_t { Load = 1, Call = 2, Info = 3, Demo = 4, Close = 5, Health = 6, Functions = 7, Description = 8 };
+enum Operation : uint32_t { Load = 1, Call = 2, Info = 3, Demo = 4, Close = 5, Health = 6, Functions = 7, Description = 8, Settings = 9, Configure = 10 };
 enum Status : uint32_t { Success = 0, Failure = 1 };
 #pragma pack(push, 1)
 struct SharedRequest {
@@ -24,11 +24,13 @@ static_assert(sizeof(SharedRequest) == 44 + 3 * Capacity, "protocol layout");
 
 typedef const char* (__stdcall *Function)(const char*, const char*);
 typedef const char* (__stdcall *Metadata)();
+typedef const char* (__stdcall *ConfigureFunc)(const char*);
 typedef void (__stdcall *Lifecycle)();
 typedef int (__stdcall *Interval)();
 typedef const char* (__stdcall *BridgeInit)(const char*, int*, int*);
 typedef const char* (__stdcall *BridgeCall)(int, int, const char*, const char*);
 typedef const char* (__stdcall *BridgeMetadata)(int);
+typedef const char* (__stdcall *BridgeConfigureFunc)(int, const char*);
 typedef const char* (__stdcall *BridgeFini)(int);
 
 static FARPROC FindExport(HMODULE module, const std::string& name, unsigned bytes)
@@ -119,11 +121,13 @@ static std::string ProbeBridge()
 class Plugin {
     HMODULE module = nullptr, bridge = nullptr;
     Function functions[20]{};
-    Metadata info = nullptr, demo = nullptr, description = nullptr;
+    Metadata info = nullptr, demo = nullptr, description = nullptr, settings = nullptr;
+    ConfigureFunc configure = nullptr;
     Lifecycle fini = nullptr;
     BridgeCall bridgeCall = nullptr;
     BridgeMetadata bridgeInfo = nullptr, bridgeDemo = nullptr;
-    BridgeMetadata bridgeFunctions = nullptr, bridgeDescription = nullptr;
+    BridgeMetadata bridgeFunctions = nullptr, bridgeDescription = nullptr, bridgeSettings = nullptr;
+    BridgeConfigureFunc bridgeConfigure = nullptr;
     BridgeFini bridgeFini = nullptr;
     int bridgeId = -1;
     bool initialized = false;
@@ -151,6 +155,8 @@ public:
                 info = reinterpret_cast<Metadata>(FindExport(module, "SmartieInfo", 0));
                 demo = reinterpret_cast<Metadata>(FindExport(module, "SmartieDemo", 0));
                 description = reinterpret_cast<Metadata>(FindExport(module, "SmartieDescribe", 0));
+                settings = reinterpret_cast<Metadata>(FindExport(module, "SmartieSettings", 0));
+                configure = reinterpret_cast<ConfigureFunc>(FindExport(module, "SmartieConfigure", 4));
                 auto interval = reinterpret_cast<Interval>(FindExport(module, "GetMinRefreshInterval", 0));
                 if (init) init();
                 initialized = true;
@@ -177,6 +183,8 @@ public:
         bridgeDemo = reinterpret_cast<BridgeMetadata>(FindExport(bridge, "BridgeDemoFunc", 4));
         bridgeFunctions = reinterpret_cast<BridgeMetadata>(FindExport(bridge, "BridgeFunctions", 4));
         bridgeDescription = reinterpret_cast<BridgeMetadata>(FindExport(bridge, "BridgeDescribe", 4));
+        bridgeSettings = reinterpret_cast<BridgeMetadata>(FindExport(bridge, "BridgeSettings", 4));
+        bridgeConfigure = reinterpret_cast<BridgeConfigureFunc>(FindExport(bridge, "BridgeConfigure", 8));
         bridgeFini = reinterpret_cast<BridgeFini>(FindExport(bridge, "BridgeFini", 4));
         if (!init || !bridgeCall) throw std::runtime_error("Missing .NET bridge exports");
         int interval = 0;
@@ -205,6 +213,18 @@ public:
     {
         if (bridge) return bridgeDescription ? CopyResult(bridgeDescription(bridgeId)) : "";
         return description ? CopyResult(description()) : "";
+    }
+    std::string GetSettings()
+    {
+        if (bridge) return bridgeSettings && bridgeConfigure ? CopyResult(bridgeSettings(bridgeId)) : "";
+        return settings && configure ? CopyResult(settings()) : "";
+    }
+    std::string ConfigureSettings(const std::string& values)
+    {
+        if (bridge && bridgeSettings && bridgeConfigure)
+            return CopyResult(bridgeConfigure(bridgeId, values.c_str()));
+        if (settings && configure) return CopyResult(configure(values.c_str()));
+        throw std::runtime_error("Plugin settings are not supported");
     }
     std::string AvailableFunctions()
     {
@@ -304,10 +324,12 @@ int wmain(int argc, wchar_t** argv)
             else if (op == Info || op == Demo) result = plugin.Describe(op == Demo);
             else if (op == Functions) result = plugin.AvailableFunctions();
             else if (op == Description) result = plugin.StructuredDescription();
+            else if (op == Settings) result = plugin.GetSettings();
+            else if (op == Configure) result = plugin.ConfigureSettings(first);
             else throw std::runtime_error("Invalid plugin operation");
         } catch (const std::exception& e) {
             shared->status = Failure;
-            result = e.what();
+            result = op == Configure ? "Plugin configuration failed" : e.what();
         } catch (...) {
             shared->status = Failure;
             result = "Unexpected plugin exception";
@@ -316,7 +338,7 @@ int wmain(int argc, wchar_t** argv)
             shared->status = Failure;
             result = "Plugin result exceeds protocol capacity";
         }
-        if (GetConsoleWindow() && shared->status == Failure) fprintf(stderr, "%s\n", result.c_str());
+        if (GetConsoleWindow() && shared->status == Failure && op != Configure) fprintf(stderr, "%s\n", result.c_str());
         shared->resultLength = static_cast<uint32_t>(result.size());
         memcpy(shared->result, result.data(), result.size());
         shared->kind = plugin.kind;

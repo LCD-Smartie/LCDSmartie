@@ -1,6 +1,6 @@
 # Delphi / Free Pascal example
 
-Builds **demo.dll** for LCD Smartie (Limbo Dev Edition 118 and later; the legacy ABI is also usable by earlier versions).
+Builds **demo.dll** for LCD Smartie (5.7.4.198; the legacy ABI is also usable by earlier versions).
 
 ## API version and requirements
 
@@ -8,7 +8,7 @@ Builds **demo.dll** for LCD Smartie (Limbo Dev Edition 118 and later; the legacy
 - **V1 optional:** Choose any other numbered functions, lifecycle hooks, refresh interval, developer/version metadata and demo help as needed.
 - **V2 optional:** SmartieDescribe publishes structured descriptions. The V1 calling interface continues to execute every numbered function.
 
-For the native contract, export the numbered functions with stdcall. For a V1-only plugin, omit SmartieDescribe and its native export. See the [complete API requirement table](../../Docs/PLUGIN-API.md). The source has matching inline labels.
+For the native contract, export the numbered functions with stdcall. For a V1-only plugin, omit SmartieDescribe and its native export. See the [complete API requirement table](../PLUGIN-API.md). The source has matching inline labels.
 
 ## Build
 
@@ -38,11 +38,11 @@ $dll(demo,4,,)
 $dll(demo,20,,)
 ```
 
-The example intentionally implements a sparse set of functions within the supported 1–20 range. Optional metadata, minimum refresh interval and lifecycle hooks are also implemented. See [Plugin API](../../Docs/PLUGIN-API.md) for all signatures, ownership and compatibility information.
+The example intentionally implements a sparse set of functions within the supported 1–20 range. Optional metadata, minimum refresh interval and lifecycle hooks are also implemented. See [Plugin API](../PLUGIN-API.md) for all signatures, ownership and compatibility information.
 
 The native entry points deliberately use PAnsiChar, including on Unicode Delphi versions. No Delphi memory manager needs to be shared with the host.
 
-The optional SmartieDescribe export adds V2 function and parameter descriptions. See [Plugin V2 reference](../../Docs/PLUGIN-V2.md).
+The optional SmartieDescribe export adds V2 function and parameter descriptions. See [Plugin V2 reference](../PLUGIN-V2.md).
 
 
 ## Optional named functions (V2, build 120+)
@@ -55,4 +55,16 @@ $dll(demo,1,Hello,LCD)
 $dll(demo,add,12.5,7.5)
 ```
 
-All existing function signatures and numeric commands retain their behavior. The alias is optional, case-insensitive and unique within the plugin. See the [V2 API reference](../../Docs/PLUGIN-V2.md).
+All existing function signatures and numeric commands retain their behavior. The alias is optional, case-insensitive and unique within the plugin. See the [V2 API reference](../PLUGIN-V2.md).
+
+
+## Optional plugin settings (V2)
+
+In Build 124 and later, select the plugin and click **Settings**. Change Example mode to upper, then click Save. Run:
+
+```text
+$dll(demo,7,,)
+$dll(demo,setting_value,,)
+```
+
+The setting is saved in the selected Smartie INI and reapplied after a plugin restart. The two optional exports SmartieSettings and SmartieConfigure are explained directly in the source. The V1 interface and its functions are still supported. See [Plugin V2](../PLUGIN-V2.md) for the settings protocol.

@@ -472,3 +472,13 @@ x64/Limbo Dev Edition */
 /release-dir/plugins/Hidden.ini
 /x64/release-dir/plugins/Hidden.ini
 /DLL example/Legacy/
+
+# Versioned local build packages and remote helper output
+/x64/LCD Smartie */
+/RemoteDisplayHost/bin/
+/RemoteDisplayHost/obj/
+/release-dir/RemoteDisplay/
+/x64/release-dir/RemoteDisplay/
+SmartieExternal.json
+SmartieExternal.feedback.json
+README.md.backup

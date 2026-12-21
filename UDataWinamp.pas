@@ -131,11 +131,15 @@ begin
     try
       RequiredParameters(numargs, 1, 1);
       barlength := strtoint(args[1]);
+      if barlength > 65535 then raise Exception.Create('Bar width exceeds 65535');
+      if barlength < 0 then barlength := 0;
 
       if (trackLength > 0) then barPosition := round(((trackPosition /
         1000)*barLength) /trackLength)
       else barPosition := 0;
 
+      if barPosition < 0 then barPosition := 0;
+      if barPosition > barlength then barPosition := barlength;
       tempstr := '';
 
       for i := 1 to barPosition-1 do tempstr := tempstr +  '-';

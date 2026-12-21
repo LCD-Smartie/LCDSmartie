@@ -30,6 +30,7 @@ type
     FList: TListView;
     FDetails, FActivity: TMemo;
     FSummary: TLabel;
+    FConsoleCheck: TCheckBox;
     FRecheck, FTest: TButton;
     FTimer: TTimer;
     procedure Populate;
@@ -39,6 +40,7 @@ type
     procedure TestClick(Sender: TObject);
     procedure CopyClick(Sender: TObject);
     procedure Tick(Sender: TObject);
+    procedure ConsoleChanged(Sender: TObject);
   public
     constructor CreateDiagnostics(AOwner: TComponent; Data: TData);
     destructor Destroy; override;
@@ -46,7 +48,7 @@ type
 
 implementation
 
-uses Windows, Clipbrd, UWindowPlacement, Graphics;
+uses Windows, Clipbrd, UWindowPlacement, Graphics, UConfig;
 
 constructor TSupportProbeThread.Create(const Root: String);
 begin
@@ -184,6 +186,24 @@ begin
   AddColumn('Version', 210);
   AddColumn('Load / test', 190);
 
+  TopPanel := TPanel.Create(Self);
+  TopPanel.Parent := ActivityTab;
+  TopPanel.Align := alTop;
+  TopPanel.Height := 58;
+  TopPanel.BevelOuter := bvNone;
+  FConsoleCheck := TCheckBox.Create(Self);
+  FConsoleCheck.Parent := TopPanel;
+  FConsoleCheck.SetBounds(5, 6, 330, 23);
+  FConsoleCheck.Caption := 'Show 32-bit plugin host console';
+  FConsoleCheck.Checked := Assigned(config) and config.ShowLegacyLoader;
+  FConsoleCheck.OnChange := ConsoleChanged;
+  LabelText := TLabel.Create(Self);
+  LabelText.Parent := TopPanel;
+  LabelText.SetBounds(5, 32, 740, 20);
+  LabelText.Anchors := [akLeft, akTop, akRight];
+  LabelText.AutoSize := False;
+  LabelText.Caption := 'For troubleshooting. Applies when a 32-bit host starts; restart the selected plugin if it is already loaded.';
+
   FActivity := TMemo.Create(Self);
   FActivity.Parent := ActivityTab;
   FActivity.Align := alClient;
@@ -200,6 +220,11 @@ begin
   RecheckClick(nil);
   Tick(nil);
   FTimer.Enabled := True;
+end;
+
+procedure TPluginDiagnosticsForm.ConsoleChanged(Sender: TObject);
+begin
+  if Assigned(config) then config.ShowLegacyLoader := FConsoleCheck.Checked;
 end;
 
 destructor TPluginDiagnosticsForm.Destroy;

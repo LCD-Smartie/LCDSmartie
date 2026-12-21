@@ -77,6 +77,22 @@ sealed class Plugin : IDisposable
     }
     public string Describe(string name) =>
         (string?)Method(name, typeof(string), [])?.Invoke(instance, null) ?? "";
+    public string Settings()
+    {
+        if (Method("SmartieConfigure", typeof(string), [typeof(string)]) is null)
+            return "";
+        return Describe("SmartieSettings");
+    }
+
+    public string Configure(string json)
+    {
+        MethodInfo method = Method("SmartieConfigure", typeof(string), [typeof(string)])
+            ?? throw new InvalidOperationException("Plugin settings are not supported");
+        if (Method("SmartieSettings", typeof(string), []) is null)
+            throw new InvalidOperationException("Plugin settings are not supported");
+        return (string?)method.Invoke(instance, [json]) ?? "";
+    }
+
     public string Functions() => string.Join(",", Enumerable.Range(1, functions.Length)
         .Where(i => functions[i - 1] is not null));
     public void Dispose()
@@ -134,13 +150,15 @@ static class Program
                     case 4 when plugin is not null: result = plugin.Describe("SmartieDemo"); break;
                     case 7 when plugin is not null: result = plugin.Functions(); break;
                     case 8 when plugin is not null: result = plugin.Describe("SmartieDescribe"); break;
+                    case 9 when plugin is not null: result = plugin.Settings(); break;
+                    case 10 when plugin is not null: result = plugin.Configure(a); break;
                     default: throw new InvalidOperationException("Invalid plugin operation or plugin not initialized");
                 }
             }
             catch (Exception ex)
             {
-                result = ex.GetBaseException().Message;
-                if (op is 2 or 3 or 4 or 8) result = "[Exception: " + result + "]";
+                result = op == 10 ? "Plugin configuration failed" : ex.GetBaseException().Message;
+                if (op is 2 or 3 or 4 or 8 or 9) result = "[Exception: " + result + "]";
                 else status = 1;
             }
             byte[] bytes = Encoding.UTF8.GetBytes(result);
