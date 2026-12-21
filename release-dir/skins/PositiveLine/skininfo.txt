@@ -1,0 +1,6 @@
+PositiveLine
+Version 1.0 - by Nikos Georgousis
+
+A custom LCD Smartie skin created with LCD Smartie Skin Studio.
+
+Created with LCD Smartie Skin Studio.
