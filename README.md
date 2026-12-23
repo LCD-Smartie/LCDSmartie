@@ -4,7 +4,7 @@
 
 LCD Smartie is an open-source Windows application for monitoring a PC, building configurable screens and driving character LCDs, virtual displays and compatible hardware. It is developed in Object Pascal with Lazarus and Free Pascal.
 
-The `limbo-dev` branch contains ongoing development for **5.7.4.199 (5.7 RC2)**. The four-part version is now used throughout the application. RC1 (5.7.4.198) has been published for community testing. RC2 is being prepared for review. Stable releases will be announced on [GitHub Releases](https://github.com/LCD-Smartie/LCDSmartie/releases).
+The `limbo-dev` branch contains ongoing development for **5.7.4.199 (5.7 RC2)**. The four-part version is now used throughout the application. RC1 (5.7.4.198) has been published for community testing. RC2 (5.7.4.199) includes the refinements from RC1 testing. Stable releases will be announced on [GitHub Releases](https://github.com/LCD-Smartie/LCDSmartie/releases).
 
 ## What's new since the 5.6 series
 
