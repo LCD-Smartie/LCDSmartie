@@ -1,6 +1,14 @@
-# LCD Smartie 5.7.4.198
+# LCD Smartie 5.7.4.199
 
-This development snapshot includes work through the former build 198. Development now uses the official four-part Windows product and file version. This document describes the accumulated changes for community testing. Release publication will follow separately.
+RC1 was published as version 5.7.4.198. Version 5.7.4.199 prepares RC2 with the interface refinements below. This document includes the accumulated changes since the 5.6 series.
+
+## RC2 — interface refinements
+
+- The Remote Data Registry and JSON how-to and diagnostic buttons align with the bottom row of display sharing controls.
+- Startup/Shutdown includes an explanation of the administrator relaunch option and a full-width multi-instance guide with shortcut examples and command-line arguments. See [startup and multiple instances](Startup%20and%20Multiple%20Instances.md).
+- The shared Insert button now displays a right arrow.
+- Network Adapter Manager distinguishes saved Smartie assignments from detected Windows interfaces, groups the assignment controls by purpose and explains filters, stable numbers and saving. IP Address Manager explains address slots, fixed IP and DHCP modes, and preferred IP commands. See [network adapter mapping](Network%20Adapter%20Mapping.md).
+- Both the minimum 1240 × 650 and larger 1500 × 800 Setup layouts were checked for text fit, bottom alignment and control bounds. Both network manager dialogs were checked without saving test mappings. The published RC1 distribution supplied eight skins and four functional V2 plugins, retained in RC2.
 
 ## Configuration and reliability
 

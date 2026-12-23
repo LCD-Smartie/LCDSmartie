@@ -4,7 +4,7 @@
 
 LCD Smartie is an open-source Windows application for monitoring a PC, building configurable screens and driving character LCDs, virtual displays and compatible hardware. It is developed in Object Pascal with Lazarus and Free Pascal.
 
-The `limbo-dev` branch contains ongoing development for **5.7.4.198**. The four-part version is now used throughout the application. This is a development snapshot for community testing. Stable releases will be announced on [GitHub Releases](https://github.com/LCD-Smartie/LCDSmartie/releases).
+The `limbo-dev` branch contains ongoing development for **5.7.4.199 (5.7 RC2)**. The four-part version is now used throughout the application. RC1 (5.7.4.198) has been published for community testing. RC2 is being prepared for review. Stable releases will be announced on [GitHub Releases](https://github.com/LCD-Smartie/LCDSmartie/releases).
 
 ## What's new since the 5.6 series
 
@@ -17,11 +17,19 @@ The `limbo-dev` branch contains ongoing development for **5.7.4.198**. The four-
 - Local external application control using Registry or JSON, plus encrypted display mirroring with discovery and pairing.
 - Driver reconnection, diagnostic reports, skin validation and backup management in Setup.
 
+## RC2 interface refinements
+
+- Remote Data guide and diagnostic buttons are aligned across both transports and the display sharing panel.
+- Startup/Shutdown explains administrator privileges and how to create separate launch shortcuts for multiple instances.
+- The Insert control uses a right-arrow symbol. Network Adapter Manager and IP Address Manager include clearer panel guidance, command examples and selection hints.
+
 ## Documentation
 
 - [Start here: documentation index](Docs/README.md)
 - [Development changes and compatibility](Docs/Development%20Changes.md)
 - [Build instructions](Docs/BUILDING.txt)
+- [Startup arguments and multiple instances](Docs/Startup%20and%20Multiple%20Instances.md)
+- [Network adapter and IP address mappings](Docs/Network%20Adapter%20Mapping.md)
 - [Plugin API V1](Docs/PLUGIN-API.md) and [Plugin API V2](Docs/PLUGIN-V2.md)
 - [Plugin projects and examples](DLL%20example/README.md)
 - [External application control](Docs/Smartie%20Direct.md) and [remote display sharing](Docs/Remote%20Display%20Sharing.md)

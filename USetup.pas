@@ -294,6 +294,10 @@ type
     ExportFileSaveDialog: TSaveDialog;
     CustomCharGridMirrorSpeedButton: TSpeedButton;
     StartAsAdminCheckBox: TCheckBox;
+    StartAsAdminHelp: TLabel;
+    MultipleInstancesGroup: TGroupBox;
+    InstanceIntro, InstanceArgumentsHeading, InstanceArguments: TLabel;
+    InstanceExamplesHeading, InstanceExamples: TLabel;
     StayOnTopCheckBox: TCheckBox;
     StickyCheckbox: TCheckBox;
     SwapWithScreenButton: TButton;
@@ -668,6 +672,7 @@ type
     procedure SwapWithScreenButtonClick(Sender: TObject);
     procedure DirectPermissionChange(Sender: TObject);
     procedure JsonPermissionChange(Sender: TObject);
+    procedure ExternalTransportPagesChange(Sender: TObject);
     procedure JsonGuideButtonClick(Sender: TObject);
     procedure JsonDiagnosticsButtonClick(Sender: TObject);
     procedure DirectGuideButtonClick(Sender: TObject);
@@ -2020,20 +2025,23 @@ var
   end;
 
   procedure ExternalButtons(Page: TTabSheet; Guide, Diagnostics: TButton);
-  var BW: Integer;
+  var BW, BottomRow: Integer;
   begin
-    if Page.ClientWidth >= 360 then
+    BottomRow := Page.ClientHeight - 32;
+    if Page.ClientWidth >= 320 then
     begin
       BW := Min(180, (Page.ClientWidth - 22) div 2);
-      Guide.SetBounds(8, 247, BW, 28);
-      Diagnostics.SetBounds(14 + BW, 247, BW, 28);
+      Guide.SetBounds(8, BottomRow, BW, 28);
+      Diagnostics.SetBounds(14 + BW, BottomRow, BW, 28);
     end
     else
     begin
       BW := Min(180, Page.ClientWidth - 16);
-      Guide.SetBounds(8, 247, BW, 28);
-      Diagnostics.SetBounds(8, 281, BW, 28);
+      Guide.SetBounds(8, BottomRow - 34, BW, 28);
+      Diagnostics.SetBounds(8, BottomRow, BW, 28);
     end;
+    Guide.Anchors := [akLeft, akBottom];
+    Diagnostics.Anchors := [akLeft, akBottom];
   end;
 
 begin
@@ -2118,10 +2126,20 @@ begin
   GroupBox8.SetBounds(RightLeft, 8, RightWidth, 138);
   HideOnStartup.Top := 6;
   StartAsAdminCheckBox.Top := 30;
-  ShutdownMessageGroup.SetBounds(6, 154, LeftWidth,
+  StartAsAdminHelp.SetBounds(8, 54, GroupBox8.ClientWidth - 16, 58);
+  MultipleInstancesGroup.SetBounds(6, 154, TotalWidth - 12, 160);
+  W := MultipleInstancesGroup.ClientWidth;
+  Col := (W - 28) * 42 div 100;
+  InstanceIntro.SetBounds(8, 4, W - 16, 34);
+  InstanceArgumentsHeading.SetBounds(8, 42, Col, 18);
+  InstanceArguments.SetBounds(8, 62, Col, 72);
+  InstanceExamplesHeading.SetBounds(20 + Col, 42, W - Col - 28, 18);
+  InstanceExamples.SetBounds(20 + Col, 62, W - Col - 28, 72);
+  Y := MultipleInstancesGroup.Top + MultipleInstancesGroup.Height + 8;
+  ShutdownMessageGroup.SetBounds(6, Y, LeftWidth,
     Max(138, Min(60 + EnsureRange(LineCount, 1, MaxLines) * 24,
-      StartupTabSheet.ClientHeight - 160)));
-  ShutdownCommandsGroup.SetBounds(RightLeft, 154, RightWidth, ShutdownMessageGroup.Height);
+      StartupTabSheet.ClientHeight - Y - 8)));
+  ShutdownCommandsGroup.SetBounds(RightLeft, Y, RightWidth, ShutdownMessageGroup.Height);
   ShutdownCommandsHelp.Width := ShutdownCommandsGroup.ClientWidth - 16;
   ScrollBox2.SetBounds(8, 24, ShutdownMessageGroup.ClientWidth - 16,
     Max(32, ShutdownMessageGroup.ClientHeight - 32));
@@ -8863,6 +8881,11 @@ begin
   JsonPersistCheck.Enabled := JsonEnableCheck.Checked and JsonScreenCheck.Checked;
 end;
 
+procedure TSetupForm.ExternalTransportPagesChange(Sender: TObject);
+begin
+  LayoutOtherTabs;
+end;
+
 procedure TSetupForm.JsonGuideButtonClick(Sender: TObject);
 begin
   ShowExternalDialog(Self, False, True);
@@ -9002,8 +9025,8 @@ begin
   MirrorSendLabel.SetBounds(26, 328, Half - 20, 32);
   MirrorReceiveLed.SetBounds(8 + Half, 331, 13, 13);
   MirrorReceiveLabel.SetBounds(26 + Half, 328, Half - 20, 32);
-  MirrorDiagnosticsButton.SetBounds(8, 371, BW, 28);
-  MirrorLegacyButton.SetBounds(14 + BW, 371, BW, 28);
+  MirrorDiagnosticsButton.SetBounds(8, MirrorGroup.ClientHeight - 36, BW, 28);
+  MirrorLegacyButton.SetBounds(14 + BW, MirrorGroup.ClientHeight - 36, BW, 28);
   MirrorNameLabel.Visible := Sharing;
   MirrorNameEdit.Visible := Sharing;
   MirrorPortLabel.Visible := Sharing;

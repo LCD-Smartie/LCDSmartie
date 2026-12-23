@@ -1,10 +1,12 @@
 # LCD Smartie documentation
 
-Development version **5.7.4.198**.
+Development version **5.7.4.199 (5.7 RC2)**.
 
 ## Users
 
 - [Development changes, migration and compatibility](Development%20Changes.md)
+- [Startup arguments and multiple instances](Startup%20and%20Multiple%20Instances.md)
+- [Network adapter and IP address mappings](Network%20Adapter%20Mapping.md)
 - [External application control (Registry and JSON)](Smartie%20Direct.md) — supply local values and remotely manage screens and themes.
 - [Registry test script](SmartieDirect.ps1) and [JSON input example](SmartieExternal.example.json).
 - [Remote display sharing](Remote%20Display%20Sharing.md) — pair two instances to mirror display characters, glyphs and backlight.

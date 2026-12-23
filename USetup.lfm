@@ -2102,7 +2102,7 @@ object SetupForm: TSetupForm
           ShowHint = True
           Left = 8
           Height = 17
-          Hint = 'Restart this instance with administrator privileges when needed.'
+          Hint = 'On the next launch, request Windows administrator privileges for this configuration. Windows may show a UAC prompt.'
           Top = 36
           Width = 248
           Caption = 'Relaunch as administrator'
@@ -2113,16 +2113,74 @@ object SetupForm: TSetupForm
           ParentFont = False
           TabOrder = 1
         end
+        object StartAsAdminHelp: TLabel
+          Left = 8
+          Top = 54
+          Width = 248
+          Height = 58
+          AutoSize = False
+          WordWrap = True
+          Caption = 'Requests administrator privileges on the next launch (Windows UAC). Enable only if a driver or system-data feature needs elevated access.'
+        end
+      end
+      object MultipleInstancesGroup: TGroupBox
+        Left = 6
+        Top = 154
+        Width = 570
+        Height = 160
+        Caption = 'Run multiple instances'
+        TabOrder = 2
+        object InstanceIntro: TLabel
+          Left = 8
+          Top = 4
+          Width = 550
+          Height = 34
+          AutoSize = False
+          WordWrap = True
+          Caption = 'Create a separate Windows shortcut for each display. In shortcut Properties > Target, append a different -config filename. Each instance keeps its own screens, driver and settings.'
+        end
+        object InstanceArgumentsHeading: TLabel
+          Left = 8
+          Top = 42
+          Caption = 'Startup arguments'
+          Font.Style = [fsBold]
+          ParentFont = False
+        end
+        object InstanceArguments: TLabel
+          Left = 8
+          Top = 62
+          Width = 225
+          Height = 72
+          AutoSize = False
+          WordWrap = True
+          Caption = '-config "file.ini" — select or create an INI (default config.ini).'#13#10'-hide / -totalhide — start in the system tray.'#13#10'-admin — request administrator privileges.'
+        end
+        object InstanceExamplesHeading: TLabel
+          Left = 244
+          Top = 42
+          Caption = 'Shortcut Target examples'
+          Font.Style = [fsBold]
+          ParentFont = False
+        end
+        object InstanceExamples: TLabel
+          Left = 244
+          Top = 62
+          Width = 310
+          Height = 72
+          AutoSize = False
+          WordWrap = True
+          Caption = '"C:\LCD Smartie\LCDSmartie.exe" -config "Office.ini"'#13#10'"C:\LCD Smartie\LCDSmartie.exe" -config "Workshop.ini" -hide'#13#10'Set Start in to the installation folder. Quote paths containing spaces.'
+        end
       end
       object ShutdownMessageGroup: TGroupBox
         Left = 6
-        Height = 285
+        Height = 138
         Hint = 'Custom message to be displayed when LCD Smartie is shut down.'
-        Top = 154
+        Top = 322
         Width = 570
         Anchors = [akTop, akLeft]
         Caption = 'LCD shutdown message'
-        ClientHeight = 267
+        ClientHeight = 120
         ClientWidth = 566
         Font.CharSet = ANSI_CHARSET
         Font.Color = clBlack
@@ -2133,7 +2191,7 @@ object SetupForm: TSetupForm
         ParentFont = False
         ParentShowHint = False
         ShowHint = True
-        TabOrder = 2
+        TabOrder = 3
         object ShutdownHelpLabel: TLabel
           Left = 8
           Top = 4
@@ -2143,14 +2201,14 @@ object SetupForm: TSetupForm
         end
         object ScrollBox2: TScrollBox
           Left = 4
-          Height = 239
+          Height = 88
           Top = 24
           Width = 561
           HorzScrollBar.Page = 150
           VertScrollBar.Page = 153
           Anchors = [akTop, akLeft, akRight, akBottom]
           BorderStyle = bsNone
-          ClientHeight = 153
+          ClientHeight = 88
           ClientWidth = 544
           ParentBackground = False
           TabOrder = 0
@@ -2158,12 +2216,12 @@ object SetupForm: TSetupForm
       end
       object ShutdownCommandsGroup: TGroupBox
         Left = 308
-        Top = 154
+        Top = 322
         Width = 268
         Height = 138
         Caption = 'LCD shutdown options'
         ParentBackground = False
-        TabOrder = 3
+        TabOrder = 4
         object ShutdownClearCheck: TCheckBox
           Left = 8
           Top = 8
@@ -2207,6 +2265,7 @@ object SetupForm: TSetupForm
         TabOrder = 0
         object ExternalTransportPages: TPageControl
           Align = alClient
+          OnChange = ExternalTransportPagesChange
           TabOrder = 0
           ActivePage = ExternalRegistryPage
           object ExternalRegistryPage: TTabSheet
@@ -4446,11 +4505,11 @@ object SetupForm: TSetupForm
     AnchorSideLeft.Side = asrCenter
     Left = 96
     Height = 30
-    Hint = 'Insert the above chosen variable into the currently active screen line.'
+    Hint = 'Insert the selected command at the cursor in the active screen line or action field.'
     Top = 489
     Width = 75
     Anchors = [akLeft, akBottom]
-    Caption = '&Insert -->'
+    Caption = '&Insert →'
     Font.CharSet = ANSI_CHARSET
     Font.Color = clBlack
     Font.Height = -11

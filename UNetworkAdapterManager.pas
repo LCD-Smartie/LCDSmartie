@@ -63,12 +63,14 @@ var
   LabelControl: TLabel;
   Button: TButton;
 
-  function NewLabel(const Text: String; X, Y: Integer): TLabel;
+  function NewLabel(const Text: String; X, Y, W: Integer; H: Integer = 20): TLabel;
   begin
     Result := TLabel.Create(Self);
     Result.Parent := Self;
     Result.Caption := Text;
-    Result.SetBounds(X, Y, 880, 20);
+    Result.AutoSize := False;
+    Result.WordWrap := True;
+    Result.SetBounds(X, Y, W, H);
   end;
 
   function NewButton(const Text: String; X, Y, W: Integer; Handler: TNotifyEvent): TButton;
@@ -85,7 +87,7 @@ var
     Result := TCheckBox.Create(Self);
     Result.Parent := Self;
     Result.Caption := Text;
-    Result.SetBounds(X, 36, W, 22);
+    Result.SetBounds(X, 56, W, 22);
     Result.AutoSize := False;
     Result.Checked := Checked;
   end;
@@ -107,11 +109,12 @@ begin
   Position := poOwnerFormCenter;
   BorderStyle := bsDialog;
   ClientWidth := 1120;
-  ClientHeight := 508;
-  LabelControl := NewLabel('Smartie numbers stay with their assigned network interface.', 12, 12);
+  ClientHeight := 570;
+  LabelControl := NewLabel('Use Smartie adapter numbers in screen commands and actions, e.g. $NetIPaddress(1).', 12, 12, 1096);
   LabelControl.Font.Style := [fsBold];
+  NewLabel('Each number stays with its assigned interface even if Windows changes the index. Mappings are saved in the active INI.', 12, 32, 1096);
   FConnectedOnly := NewCheckBox('Connected only', 12, 140, True);
-  FConnectedOnly.Hint := 'Show interfaces currently connected. Clear to see disconnected and missing assignments.';
+  FConnectedOnly.Hint := 'Clear this filter to see disconnected and missing assignments.';
   FConnectedOnly.ShowHint := True;
   FHideFilters := NewCheckBox('Hide filter interfaces', 166, 160, True);
   FHideFilters.Hint := 'Hide Windows network filter interfaces. VPNs and virtual network adapters can still appear.';
@@ -119,54 +122,65 @@ begin
   FHardwareOnly := NewCheckBox('Hardware adapters only', 340, 188, False);
   FHardwareOnly.Hint := 'Restrict the list to interfaces reported by Windows as hardware adapters.';
   FHardwareOnly.ShowHint := True;
-  NewLabel('Hidden assignments keep their numbers.', 550, 39);
+  NewLabel('Filters only change what you see. Hidden numbers remain reserved.', 550, 59, 558);
 
-  FAssignedHeading := NewLabel('Assigned numbers', 12, 69);
-  FAvailableHeading := NewLabel('Interfaces currently detected', 526, 69);
+  FAssignedHeading := NewLabel('Saved Smartie assignments', 12, 91, 500);
+  FAssignedHeading.Font.Style := [fsBold];
+  NewLabel('Select a saved number to manage its IP addresses or release it. Missing numbers stay reserved.', 12, 112, 500, 35);
+  FAvailableHeading := NewLabel('Detected Windows interfaces', 526, 91, 582);
+  FAvailableHeading.Font.Style := [fsBold];
+  NewLabel('Select an interface, choose a Smartie number, then Assign / rebind. A dash means it has no number.', 526, 112, 582, 35);
 
-  FAssigned := NewList(12, 88, 500, 292);
-  AddColumn(FAssigned, '#', 42);
-  AddColumn(FAssigned, 'Interface', 178);
-  AddColumn(FAssigned, 'Status', 90);
+  FAssigned := NewList(12, 149, 500, 272);
+  FAssigned.Hint := 'Saved numbers used by LCD Smartie commands. Double-click an entry to manage its addresses.';
+  FAssigned.ShowHint := True;
+  AddColumn(FAssigned, 'Smartie #', 68);
+  AddColumn(FAssigned, 'Interface', 156);
+  AddColumn(FAssigned, 'Status', 85);
   AddColumn(FAssigned, 'Preferred IP', 126);
   AddColumn(FAssigned, 'IPs', 40);
   FAssigned.OnSelectItem := AssignedSelected;
   FAssigned.OnDblClick := ManageAddresses;
 
-  FAvailable := NewList(526, 88, 582, 292);
-  AddColumn(FAvailable, '#', 40);
-  AddColumn(FAvailable, 'Interface', 178);
+  FAvailable := NewList(526, 149, 582, 272);
+  FAvailable.Hint := 'Interfaces reported by Windows. The Windows index may change during system operation.';
+  FAvailable.ShowHint := True;
+  AddColumn(FAvailable, 'Smartie #', 68);
+  AddColumn(FAvailable, 'Interface', 165);
   AddColumn(FAvailable, 'Windows index', 90);
-  AddColumn(FAvailable, 'Status', 90);
-  AddColumn(FAvailable, 'Preferred IP', 125);
+  AddColumn(FAvailable, 'Status', 78);
+  AddColumn(FAvailable, 'IP address', 120);
   AddColumn(FAvailable, 'IPs', 40);
   FAvailable.OnSelectItem := AvailableSelected;
 
-  NewLabel('Smartie number', 12, 394);
+  FIPManager := NewButton('IP addresses...', 12, 430, 120, ManageAddresses);
+  FIPManager.Hint := 'Manage numbered addresses, the preferred address, and fixed or DHCP-following IP slots for the selected adapter.';
+  FIPManager.ShowHint := True;
+  FRelease := NewButton('Release number', 140, 430, 120, ReleaseNumber);
+  FRelease.Hint := 'Remove the selected assignment. Screen commands using that number will become unassigned.';
+  FRelease.ShowHint := True;
+
+  NewLabel('Smartie number', 526, 436, 94);
   FNumber := TSpinEdit.Create(Self);
   FNumber.Parent := Self;
-  FNumber.SetBounds(108, 390, 70, 25);
+  FNumber.SetBounds(622, 432, 64, 25);
   FNumber.MinValue := 0;
   FNumber.MaxValue := MaxNetworkAdapterNumber;
-  Button := NewButton('Next free', 186, 389, 80, ChooseNext);
-  Button.Hint := 'Choose the next number above existing assignments';
+  Button := NewButton('Next free', 694, 430, 80, ChooseNext);
+  Button.Hint := 'Choose the next number above existing assignments.';
   Button.ShowHint := True;
-  FAssign := NewButton('Assign / rebind', 274, 389, 120, AssignNumber);
-  FAssign.Hint := 'Bind the selected detected interface to the number shown';
+  FAssign := NewButton('Assign / rebind', 782, 430, 120, AssignNumber);
+  FAssign.Hint := 'Bind the selected detected interface to the number shown.';
   FAssign.ShowHint := True;
-  FRelease := NewButton('Release number', 402, 389, 120, ReleaseNumber);
-  NewButton('Refresh interfaces', 535, 389, 135, RefreshInventory);
-  FIPManager := NewButton('IP addresses...', 682, 389, 120, ManageAddresses);
-  FIPManager.Hint := 'Manage address numbers and the preferred IP for the selected assigned adapter.';
-  FIPManager.ShowHint := True;
-  FStatus := NewLabel('', 12, 428);
-  FStatus.AutoSize := False;
-  FStatus.Width := 1092;
-  FStatus.Height := 38;
-  FStatus.WordWrap := True;
-  FSave := NewButton('Save mappings', 890, 468, 130, SaveMappings);
+  Button := NewButton('Refresh interfaces', 910, 430, 135, RefreshInventory);
+  Button.Hint := 'Scan Windows again for connected, disconnected and newly added adapters.';
+  Button.ShowHint := True;
+  FStatus := NewLabel('', 12, 470, 1096, 40);
+  FStatus.ShowHint := True;
+  NewLabel('Save mappings applies the assignments to this INI. Cancel discards pending changes.', 12, 531, 850, 23);
+  FSave := NewButton('Save mappings', 890, 530, 130, SaveMappings);
   FSave.Default := True;
-  Button := NewButton('Cancel', 1030, 468, 78, nil);
+  Button := NewButton('Cancel', 1030, 530, 78, nil);
   Button.Cancel := True;
   Button.ModalResult := mrCancel;
   FConnectedOnly.OnChange := FilterChanged;
@@ -215,7 +229,7 @@ begin
         Index := FindNetworkInterface(FInterfaces, FBindings[I].AdapterGuid);
         if Index >= 0 then InitializeAddressBindings(FBindings[I], FInterfaces[Index]);
       end;
-    FStatus.Caption := 'Select an interface and enter a Smartie number. Missing numbers stay reserved.';
+    FStatus.Caption := 'Choose a saved assignment on the left or a detected interface on the right. Save mappings when finished.';
   except
     on E: Exception do
     begin
@@ -316,8 +330,8 @@ begin
     FAssigned.Items.EndUpdate;
     FBuildingLists := False;
   end;
-  FAssignedHeading.Caption := Format('Assigned numbers (%d of %d shown)', [FAssigned.Items.Count, AssignedTotal]);
-  FAvailableHeading.Caption := Format('Detected interfaces (%d of %d shown)', [FAvailable.Items.Count, Length(FInterfaces)]);
+  FAssignedHeading.Caption := Format('Saved Smartie assignments (%d of %d shown)', [FAssigned.Items.Count, AssignedTotal]);
+  FAvailableHeading.Caption := Format('Detected Windows interfaces (%d of %d shown)', [FAvailable.Items.Count, Length(FInterfaces)]);
   FAssign.Enabled := SelectedInterface >= 0;
   FRelease.Enabled := Assigned(FAssigned.Selected);
   FIPManager.Enabled := FRelease.Enabled;
@@ -327,7 +341,13 @@ end;
 procedure TAdapterManager.AssignedSelected(Sender: TObject; Item: TListItem; Selected: Boolean);
 begin
   if FBuildingLists then Exit;
-  if Selected then FNumber.Value := PtrInt(Item.Data) - 1;
+  if Selected then
+  begin
+    FNumber.Value := PtrInt(Item.Data) - 1;
+    FStatus.Caption := 'Selected saved number ' + Item.Caption + ' — ' + Item.SubItems[0] +
+      '. Manage its IP addresses or release the assignment.';
+    FStatus.Hint := '';
+  end;
   FRelease.Enabled := Assigned(FAssigned.Selected);
   FIPManager.Enabled := FRelease.Enabled;
 end;
@@ -342,7 +362,9 @@ begin
   begin
     Index := PtrInt(Item.Data) - 1;
     FSelectedGuid := FInterfaces[Index].AdapterGuid;
-    FStatus.Caption := FInterfaces[Index].Description + ' | ' + FInterfaces[Index].AdapterGuid;
+    FStatus.Caption := 'Selected interface: ' + NetworkInterfaceName(FInterfaces[Index]) +
+      '. Choose a Smartie number and click Assign / rebind.';
+    FStatus.Hint := FInterfaces[Index].Description + ' | ' + FInterfaces[Index].AdapterGuid;
   end;
 end;
 
