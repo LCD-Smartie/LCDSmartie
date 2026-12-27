@@ -16,10 +16,10 @@ object FormEdit: TFormEdit
   SnapOptions.SnapToForms = True
   LCLVersion = '3.2.0.0'
   object Memo1: TMemo
-    Left = 0
-    Height = 141
-    Top = 0
-    Width = 366
+    Left = 8
+    Height = 124
+    Top = 8
+    Width = 350
     Anchors = [akTop, akLeft, akRight, akBottom]
     Font.CharSet = 4
     Font.Color = clWindowText
@@ -33,10 +33,10 @@ object FormEdit: TFormEdit
     TabOrder = 0
   end
   object OK: TBitBtn
-    Left = 128
+    Left = 112
     Height = 30
-    Top = 144
-    Width = 75
+    Top = 139
+    Width = 82
     Anchors = [akRight, akBottom]
     DefaultCaption = True
     Kind = bkOK
@@ -44,10 +44,10 @@ object FormEdit: TFormEdit
     TabOrder = 1
   end
   object Cancel: TBitBtn
-    Left = 208
+    Left = 194
     Height = 30
-    Top = 144
-    Width = 75
+    Top = 139
+    Width = 82
     Anchors = [akRight, akBottom]
     Cancel = True
     DefaultCaption = True
@@ -56,10 +56,10 @@ object FormEdit: TFormEdit
     TabOrder = 2
   end
   object Apply: TBitBtn
-    Left = 288
+    Left = 276
     Height = 30
-    Top = 144
-    Width = 75
+    Top = 139
+    Width = 82
     Anchors = [akRight, akBottom]
     Caption = '&Update'
     Default = True

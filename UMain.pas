@@ -377,7 +377,7 @@ implementation
 {$IFNDEF STANDALONESETUP}
 {$R *.lfm}
 {$ENDIF}
-uses
+uses UInterfaceStyle,
   Dialogs, ShellAPI, mmsystem, StrUtils,
   UCredits, ULCD_DLL, UUtils, lazutf8, jsonparser,
   InterfaceBase, Win32Int, ComObj, UWindowPlacement, UNetworkAdapters, Types;
@@ -1052,6 +1052,8 @@ begin
   LogHelp.Parent := LogDetailPanel;
   LogHelp.Align := alTop;
   LogHelp.Caption := 'Event details (select a row to inspect or copy)';
+  LogHelp.Font.Style := [fsBold];
+  LogHelp.Font.Color := UiAccentText;
   LogHelp.BorderSpacing.Bottom := 4;
   ActionLogDetails := TMemo.Create(LogDetailPanel);
   ActionLogDetails.Parent := LogDetailPanel;
@@ -1076,10 +1078,10 @@ begin
   StatusIcon := Graphics.TBitmap.Create;
   try
     StatusIcon.SetSize(LogStatusImages.Width, LogStatusImages.Height);
-    AddStatusIcon(clGreen);
-    AddStatusIcon(clNavy);
-    AddStatusIcon(clGrayText);
-    AddStatusIcon(clRed);
+    AddStatusIcon(UiLedActive);
+    AddStatusIcon(UiLedWaiting);
+    AddStatusIcon(UiLedIdle);
+    AddStatusIcon(UiLedError);
   finally
     StatusIcon.Free;
   end;
@@ -1090,6 +1092,7 @@ begin
   AddLogColumn('Condition / details', 370);
   AddLogColumn('Command', 175);
   ActionLogForm.OnCloseQuery := hidelog;
+  StyleNativeSections(ActionLogForm);
 
   while (pos('\', config.sSkinPath) > 0) do
     config.sSkinPath := copy(config.sSkinPath, pos('\', config.sSkinPath) + 1 , 255);
@@ -1259,7 +1262,12 @@ begin
   Sender.Canvas.Font.Style := [];
   if SubItem = 2 then
   begin
-    Sender.Canvas.Font.Color := TColor(PtrInt(Item.Data));
+    case TColor(PtrInt(Item.Data)) of
+      clGreen: Sender.Canvas.Font.Color := UiSuccessText;
+      clNavy: Sender.Canvas.Font.Color := UiAccentText;
+      clRed: Sender.Canvas.Font.Color := UiErrorText;
+    else Sender.Canvas.Font.Color := clGrayText;
+    end;
     Sender.Canvas.Font.Style := [fsBold];
   end;
 end;

@@ -12,6 +12,8 @@ function ManageIPAddresses(Owner: TForm; AdapterNumber: Integer;
 
 implementation
 
+uses UInterfaceStyle;
+
 type
   TAddressManager = class(TForm)
   private
@@ -419,6 +421,7 @@ var Manager: TAddressManager;
 begin
   Manager := TAddressManager.CreateManager(Owner, AdapterNumber, Binding);
   try
+    StyleNativeSections(Manager);
     Result := Manager.ShowModal = mrOK;
     if Result then Binding := Manager.FBinding;
   finally

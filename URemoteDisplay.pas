@@ -1,4 +1,4 @@
-﻿unit URemoteDisplay;
+unit URemoteDisplay;
 {$mode Delphi}
 interface
 
@@ -38,7 +38,7 @@ function MirrorFlowText(Info: TJSONObject; Sending: Boolean): String;
 function MirrorFlowDetail(Info: TJSONObject; Sending: Boolean): String;
 
 implementation
-uses LazFileUtils, LazUTF8;
+uses UInterfaceStyle, LazFileUtils, LazUTF8;
 
 const
   MapSize = 32768;
@@ -269,15 +269,15 @@ end;
 function MirrorFlowColor(Info: TJSONObject; Sending: Boolean; Role: Integer): TColor;
 var Age: Int64; State: String;
 begin
-  if (Sending and (Role <> 1)) or (not Sending and (Role <> 2)) then Exit(RGB(150, 150, 150));
+  if (Sending and (Role <> 1)) or (not Sending and (Role <> 2)) then Exit(UiLedIdle);
   State := Info.Get('State', '');
-  if (State = 'Error') or (State = 'Reconnecting') or (State = 'Pairing rejected') then Exit(RGB(205, 55, 55));
+  if (State = 'Error') or (State = 'Reconnecting') or (State = 'Pairing rejected') then Exit(UiLedError);
   if Sending then Age := Info.Get('LastSentMs', Int64(-1))
   else Age := Info.Get('LastReceivedMs', Int64(-1));
   if (Age >= 0) and (Age < 1800) and
     ((Sending and (Info.Get('Clients', 0) > 0)) or (not Sending and (State = 'Connected'))) then
-    Result := RGB(39, 160, 79)
-  else Result := RGB(45, 115, 215);
+    Result := UiLedActive
+  else Result := UiLedWaiting;
 end;
 
 function MirrorFlowText(Info: TJSONObject; Sending: Boolean): String;

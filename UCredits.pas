@@ -59,7 +59,7 @@ procedure DoCreditsForm(Anchor: TCustomForm);
 
 implementation
 
-uses Windows, ShellApi, Types, UWindowPlacement;
+uses UInterfaceStyle, Windows, ShellApi, Types, UWindowPlacement;
 
 {$R *.lfm}
 
@@ -122,6 +122,7 @@ begin
     Image1.Picture.LoadFromResourceName(HInstance, 'ABOUT LOGO RED');
   {$endif}
 
+  StyleNativeSections(Self);
   SupportStarted := GetTickCount64;
   Timer1.Enabled := True;
 end;

@@ -1,6 +1,15 @@
-# LCD Smartie 5.7.4.199
+# LCD Smartie 5.7.4.201
 
-RC1 was published as version 5.7.4.198. Version 5.7.4.199 is RC2 with the interface refinements below. This document includes the accumulated changes since the 5.6 series.
+RC1 was published as version 5.7.4.198 and RC2 as 5.7.4.199. Version 5.7.4.201 prepares RC3 for review, with the accumulated changes since the 5.6 series.
+
+## RC3 — visual refinements and startup fix
+
+- Native Setup and secondary dialog controls use consistent section headings, typography and restrained accent colors. Existing LCD fonts and skin artwork are preserved.
+- The active screen line and its number are highlighted together. The LCD preview has a softer surround and clearer refresh and insertion controls.
+- Plugin function, argument, example and command sections have clearer visual hierarchy. The action editor uses a shared palette for live values, triggered, cleared, error and inactive states, retaining native selection highlighting.
+- Remote Data, Tools and the action log share status colors and LED indicators. Network, performance, plugin, filter, proxy, character-editing and other secondary dialogs use consistent section styling.
+- The styling helper was corrected after an invalid class cast in development build 200. Build 201 accesses published font properties on the actual native control class and safely skips unsupported properties. Release-style runtime class-cast checks were enabled during the subsequent startup, Setup-tab and secondary-dialog regression tests.
+- The complete 64-bit RC3 inspection package retains the RC2 drivers, eight skins and four functional V2 plugins. Demo screens display 5.7.4.201.
 
 ## RC2 — interface refinements
 

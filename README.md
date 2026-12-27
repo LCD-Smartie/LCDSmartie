@@ -4,7 +4,7 @@
 
 LCD Smartie is an open-source Windows application for monitoring a PC, building configurable screens and driving character LCDs, virtual displays and compatible hardware. It is developed in Object Pascal with Lazarus and Free Pascal.
 
-The `limbo-dev` branch contains ongoing development for **5.7.4.199 (5.7 RC2)**. The four-part version is now used throughout the application. RC1 (5.7.4.198) has been published for community testing. RC2 (5.7.4.199) includes the refinements from RC1 testing. Stable releases will be announced on [GitHub Releases](https://github.com/LCD-Smartie/LCDSmartie/releases).
+The `limbo-dev` branch contains ongoing development for **5.7.4.201 (5.7 RC3)**. The four-part version is now used throughout the application. RC1 (5.7.4.198) has been published for community testing. RC2 (5.7.4.199) is available for community testing, and RC3 is being prepared for review. Stable releases will be announced on [GitHub Releases](https://github.com/LCD-Smartie/LCDSmartie/releases).
 
 ## What's new since the 5.6 series
 
@@ -16,6 +16,13 @@ The `limbo-dev` branch contains ongoing development for **5.7.4.199 (5.7 RC2)**.
 - Isolated native and managed plugin execution, .NET Framework and .NET 10 support, and optional V2 plugin metadata and per-INI settings.
 - Local external application control using Registry or JSON, plus encrypted display mirroring with discovery and pairing.
 - Driver reconnection, diagnostic reports, skin validation and backup management in Setup.
+
+## RC3 visual refinements
+
+- Consistent native-control typography, headings, selection colors and status indicators across Setup and secondary dialogs.
+- Refined screen editor highlighting, LCD preview surround, plugin command builder and action status colors.
+- Consistent button symbols and spacing, with clearer styling for network managers, diagnostics and the action log.
+- Corrected a checked class-cast failure in the interim development build 200 styling routine. Build 201 was tested with runtime class-cast checks enabled.
 
 ## RC2 interface refinements
 

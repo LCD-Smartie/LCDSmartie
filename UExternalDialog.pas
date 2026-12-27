@@ -10,7 +10,7 @@ procedure ShowExternalDialog(Owner: TForm; Diagnostics: Boolean; IsJson: Boolean
 
 implementation
 
-uses Classes, SysUtils, Controls, Graphics, StdCtrls, ExtCtrls, Clipbrd, Dialogs, ShellApi, Windows, UExternalControl, UExternalJson;
+uses UInterfaceStyle, Classes, SysUtils, Controls, Graphics, StdCtrls, ExtCtrls, Clipbrd, Dialogs, ShellApi, Windows, UExternalControl, UExternalJson;
 
 type
   TExternalDialog = class(TForm)
@@ -221,7 +221,10 @@ procedure ShowExternalDialog(Owner: TForm; Diagnostics: Boolean; IsJson: Boolean
 var D: TExternalDialog;
 begin
   D := TExternalDialog.CreateDialog(Owner, Diagnostics, IsJson);
-  try D.ShowModal; finally D.Free; end;
+  try
+    StyleNativeSections(D);
+    D.ShowModal;
+  finally D.Free; end;
 end;
 
 end.

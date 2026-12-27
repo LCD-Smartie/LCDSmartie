@@ -12,7 +12,7 @@ function ManageNetworkAdapters(Owner: TForm; Target: TConfig; var SelectedNumber
 
 implementation
 
-uses UNetworkAddressManager;
+uses UInterfaceStyle, UNetworkAddressManager;
 
 type
   TAdapterManager = class(TForm)
@@ -477,6 +477,7 @@ var
 begin
   Manager := TAdapterManager.CreateManager(Owner, Target, SelectedNumber);
   try
+    StyleNativeSections(Manager);
     Result := Manager.ShowModal = mrOK;
     if Result then SelectedNumber := Manager.SelectedNumber.Value;
   finally

@@ -68,7 +68,7 @@ type
 
 implementation
 
-uses Windows, Graphics, Dialogs, Clipbrd, ShellApi, DateUtils, Math, LazFileUtils,
+uses UInterfaceStyle, Windows, Graphics, Dialogs, Clipbrd, ShellApi, DateUtils, Math, LazFileUtils,
   JwaPsApi, UConfig, UMain, UPluginDiagnostics, UExternalJson,
   UWindowPlacement, URemoteDisplay, fpjson;
 
@@ -114,11 +114,13 @@ begin
   FIniPath.TabStop := False;
   FIniPath.Transparent := False;
   FIniPath.ParentColor := False;
-  FIniPath.Color := clBtnFace;
+  FIniPath.Color := UiNeutralSurface;
   FIniPath.BorderStyle := sbsSingle;
   FIniPath.ShowAccelChar := False;
   FIniPath.ShowHint := True;
   FBuildInfo := NewLabel(FProfileGroup, '');
+  FBuildInfo.Font.Color := UiAccentText;
+  FBuildInfo.Font.Style := [fsBold];
   for Led := Low(TToolLed) to High(TToolLed) do
   begin
     FLeds[Led] := TShape.Create(Self);
@@ -623,6 +625,7 @@ begin
   Dialog := TPluginDiagnosticsForm.CreateDiagnostics(Self, LCDSmartieDisplayForm.Data);
   try
     RestoreWindowBounds(Dialog, GetParentForm(Self), UnsetWindowPosition, UnsetWindowPosition, Dialog.Width, Dialog.Height);
+    StyleNativeSections(Dialog);
     Dialog.ShowModal;
   finally Dialog.Free; end;
 end;
@@ -634,13 +637,12 @@ const
 var Colour: TColor;
 begin
   case State of
-    tlsChecking: Colour := RGB(45, 115, 215);
-    tlsOK: Colour := RGB(39, 160, 79);
-    tlsError: Colour := RGB(205, 55, 55);
-  else Colour := RGB(150, 150, 150);
+    tlsChecking: Colour := UiLedWaiting;
+    tlsOK: Colour := UiLedActive;
+    tlsError: Colour := UiLedError;
+  else Colour := UiLedIdle;
   end;
-  FLeds[Which].Brush.Color := Colour;
-  FLeds[Which].Pen.Color := Colour;
+  StyleStatusLed(FLeds[Which], Colour);
   FLedLabels[Which].Caption := Names[Which] + ': ' + States[State];
   FLeds[Which].Hint := Detail;
   FLedLabels[Which].Hint := Detail;
@@ -702,14 +704,12 @@ begin
   else Info := TJSONObject.Create;
   try
     Colour := MirrorFlowColor(Info, True, Role);
-    FRemoteSendLed.Brush.Color := Colour;
-    FRemoteSendLed.Pen.Color := Colour;
+    StyleStatusLed(FRemoteSendLed, Colour);
     FRemoteSendLabel.Caption := 'Remote TX: ' + MirrorFlowText(Info, True);
     FRemoteSendLabel.Hint := MirrorFlowDetail(Info, True);
     FRemoteSendLed.Hint := FRemoteSendLabel.Hint;
     Colour := MirrorFlowColor(Info, False, Role);
-    FRemoteReceiveLed.Brush.Color := Colour;
-    FRemoteReceiveLed.Pen.Color := Colour;
+    StyleStatusLed(FRemoteReceiveLed, Colour);
     FRemoteReceiveLabel.Caption := 'Remote RX: ' + MirrorFlowText(Info, False);
     FRemoteReceiveLabel.Hint := MirrorFlowDetail(Info, False);
     FRemoteReceiveLed.Hint := FRemoteReceiveLabel.Hint;

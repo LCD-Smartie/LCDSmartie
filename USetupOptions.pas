@@ -13,7 +13,7 @@ function EditWebProxy(Owner: TForm; var Server: String; var Port: Integer): Bool
 
 implementation
 
-uses Classes, SysUtils, Controls, StdCtrls, ExtCtrls, Spin, Dialogs, Graphics, Math, LazUTF8;
+uses UInterfaceStyle, Classes, SysUtils, Controls, StdCtrls, ExtCtrls, Spin, Dialogs, Graphics, Math, LazUTF8;
 
 type
   TFilterDialog = class(TForm)
@@ -185,6 +185,7 @@ var Dialog: TFilterDialog;
 begin
   Dialog := TFilterDialog.CreateFilter(Owner, Profile, Rows, Filter);
   try
+    StyleNativeSections(Dialog);
     Result := Dialog.ShowModal = mrOK;
     if Result then Filter := Dialog.SelectedFilter;
   finally Dialog.Free; end;
@@ -260,6 +261,7 @@ var Dialog: TProxyDialog;
 begin
   Dialog := TProxyDialog.CreateProxy(Owner, Server, Port);
   try
+    StyleNativeSections(Dialog);
     Result := Dialog.ShowModal = mrOK;
     if Result then
     begin

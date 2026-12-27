@@ -944,7 +944,7 @@ var
 
 implementation
 
-uses
+uses UInterfaceStyle,
   ShellApi, SysUtils, dateutils, UCCharDef, UWindowPlacement, UCredits, UExternalDialog, USetupOptions, UExternalJson, URemoteDisplay,
 {$IFNDEF STANDALONESETUP}
   UMain,
@@ -1063,7 +1063,7 @@ begin
   if Reading.Valid then
   begin
     PerfLiveValue.Caption := Reading.Value;
-    PerfLiveValue.Font.Color := $00005014;
+    PerfLiveValue.Font.Color := UiSuccessText;
   end
   else
   begin
@@ -1134,6 +1134,7 @@ begin
   try
     Explorer := TPerfExplorerForm.CreateExplorer(Self, InitialSlot);
     RestoreWindowBounds(Explorer, Self, UnsetWindowPosition, UnsetWindowPosition, Explorer.Width, Explorer.Height);
+    StyleNativeSections(Explorer);
     InsertSaved := Explorer.ShowModal = mrOK;
     SavedSlot := Explorer.SavedSlot;
   finally
@@ -1219,6 +1220,7 @@ begin
   begin
     RestoreWindowBounds(CCharDefForm, Self, config.CCharFormLeft,
       config.CCharFormTop, 0, 0);
+    StyleNativeSections(CCharDefForm);
     CCharDefForm.Show;
     CCharDefForm.EditArray[1].SetFocus;
   end
@@ -2842,40 +2844,40 @@ procedure TSetupForm.ActionsStringGridPrepareCanvas(Sender: TObject; aCol, aRow:
   aState: TGridDrawState);
 var StateText: String;
 begin
-  if aRow = 0 then Exit;
+  if (aRow = 0) or (gdSelected in aState) then Exit;
   if aCol = ActionLiveColumn then
   begin
-    ActionsStringGrid.Canvas.Brush.Color := $00F5E9DD;
-    ActionsStringGrid.Canvas.Font.Color := $00604010;
+    ActionsStringGrid.Canvas.Brush.Color := UiInfoSurface;
+    ActionsStringGrid.Canvas.Font.Color := UiAccentText;
   end
   else if aCol = ActionStateColumn then
   begin
     StateText := ActionsStringGrid.Cells[aCol, aRow];
     if StateText = 'Met - just fired' then
     begin
-      ActionsStringGrid.Canvas.Brush.Color := $0091E8AA;
-      ActionsStringGrid.Canvas.Font.Color := $00005014;
+      ActionsStringGrid.Canvas.Brush.Color := UiTriggeredSurface;
+      ActionsStringGrid.Canvas.Font.Color := UiSuccessText;
       ActionsStringGrid.Canvas.Font.Style := [fsBold];
     end
     else if StateText = 'Cleared after firing' then
     begin
-      ActionsStringGrid.Canvas.Brush.Color := $00D7EEFF;
-      ActionsStringGrid.Canvas.Font.Color := $0000759A;
+      ActionsStringGrid.Canvas.Brush.Color := UiWarningSurface;
+      ActionsStringGrid.Canvas.Font.Color := UiWarningText;
       ActionsStringGrid.Canvas.Font.Style := [fsBold];
     end
     else if Pos('Error', StateText) > 0 then
     begin
-      ActionsStringGrid.Canvas.Brush.Color := $00E1D9FF;
-      ActionsStringGrid.Canvas.Font.Color := clMaroon;
+      ActionsStringGrid.Canvas.Brush.Color := UiErrorSurface;
+      ActionsStringGrid.Canvas.Font.Color := UiErrorText;
     end
     else if Pos('Met', StateText) > 0 then
     begin
-      ActionsStringGrid.Canvas.Brush.Color := $00D8F3DE;
-      ActionsStringGrid.Canvas.Font.Color := $00006020;
+      ActionsStringGrid.Canvas.Brush.Color := UiSuccessSurface;
+      ActionsStringGrid.Canvas.Font.Color := UiSuccessText;
     end
     else
     begin
-      ActionsStringGrid.Canvas.Brush.Color := $00EEEEEE;
+      ActionsStringGrid.Canvas.Brush.Color := UiNeutralSurface;
       ActionsStringGrid.Canvas.Font.Color := clGrayText;
     end;
   end;
@@ -3326,6 +3328,7 @@ begin
   end;
 
   selectionform.Caption := 'Select plugins to copy';
+  StyleNativeSections(selectionform);
   selectionform.ShowModal;
   CaptureWindowPosition(selectionform, config.CopyFilesFormLeft, config.CopyFilesFormTop);
 
@@ -4449,9 +4452,17 @@ begin
   UpdateQuickTarget;
   for Line := 1 to MaxLines do
     if Line = LastScreenLine then
-      LineEditArray[Line].Color := $00A1D7A4
+    begin
+      LineEditArray[Line].Color := UiSelectedLine;
+      RowNumbers[Line].Font.Color := UiAccentText;
+      RowNumbers[Line].Font.Style := [fsBold];
+    end
     else
+    begin
       LineEditArray[Line].Color := clWindow;
+      RowNumbers[Line].Font.Color := clWindowText;
+      RowNumbers[Line].Font.Style := [];
+    end;
   LayoutScreenSections;
 end;
 
@@ -4497,12 +4508,16 @@ var
 begin
   for loop := 1 to MaxLines do
   begin
+    RowNumbers[loop].Font.Color := clWindowText;
+    RowNumbers[loop].Font.Style := [];
     if (LineEditArray[loop] <> Sender) and LineEditArray[loop].Enabled = True then
-      LineEditArray[loop].color := clWhite
+      LineEditArray[loop].color := clWindow
     else
     if LineEditArray[loop].Enabled = True then
     begin
-      LineEditArray[loop].color := $00A1D7A4;
+      LineEditArray[loop].color := UiSelectedLine;
+      RowNumbers[loop].Font.Color := UiAccentText;
+      RowNumbers[loop].Font.Style := [fsBold];
       LastScreenLine := loop;
       setupbutton := loop;
       HideQuickResults;
@@ -4842,7 +4857,7 @@ begin
   begin
     MirrorPairPending := True;
     MirrorCodeNotice.Caption := 'Connection code submitted. Connecting...';
-    MirrorCodeNotice.Font.Color := $00006020;
+    MirrorCodeNotice.Font.Color := UiSuccessText;
     MirrorDraftCode := '';
   end;
   if config.Snapping then
@@ -4957,7 +4972,7 @@ begin
   QuickTargetLabel.AutoSize := False;
   QuickInsertButton := TButton.Create(Self);
   QuickInsertButton.Parent := QuickPickerGroup;
-  QuickInsertButton.Caption := 'Insert';
+  QuickInsertButton.Caption := 'Insert →';
   QuickInsertButton.Hint := 'Insert the selected command (Tab or Enter).';
   QuickInsertButton.ShowHint := True;
   QuickInsertButton.Enabled := False;
@@ -5251,6 +5266,9 @@ begin
   EditorPane.Constraints.MinHeight := 64;
   LineHeader := TPanel.Create(Self);
   LineHeader.Parent := EditorPane;
+  LineHeader.ParentColor := False;
+  LineHeader.ParentBackground := False;
+  LineHeader.Color := UiSectionSurface;
   LineHeader.BevelOuter := bvNone;
   LineHeader.Align := alTop;
   LineHeader.Height := 19;
@@ -5527,7 +5545,9 @@ begin
   PreviewSplitter.Caption := '';
   PreviewSplitter.Parent := WorkspacePanel;
   PreviewSplitter.SetBounds(0, PreviewGroup.Top - 6, WorkspacePanel.ClientWidth, 6);
-  PreviewSplitter.BevelOuter := bvLowered;
+  PreviewSplitter.BevelOuter := bvNone;
+  PreviewSplitter.ParentColor := False;
+  PreviewSplitter.Color := UiSeparator;
   PreviewSplitter.Cursor := crVSplit;
   PreviewSplitter.Hint := 'Drag to resize the screen editor and live preview.';
   PreviewSplitter.ShowHint := True;
@@ -5541,6 +5561,8 @@ begin
   PreviewInfoLabel.AutoSize := False;
   PreviewInfoLabel.Anchors := [akTop, akLeft, akRight];
   PreviewInfoLabel.Caption := 'Selected screen';
+  PreviewInfoLabel.Font.Color := UiAccentText;
+  PreviewInfoLabel.Font.Style := [fsBold];
 
   PreviewAnimate := TCheckBox.Create(Self);
   PreviewAnimate.Parent := PreviewGroup;
@@ -5553,8 +5575,8 @@ begin
 
   PreviewRefreshButton := TButton.Create(Self);
   PreviewRefreshButton.Parent := PreviewGroup;
-  PreviewRefreshButton.Caption := 'Refresh plugins';
-  PreviewRefreshButton.SetBounds(PreviewGroup.ClientWidth - 236, 0, 108, 24);
+  PreviewRefreshButton.Caption := '↻ Refresh plugins';
+  PreviewRefreshButton.SetBounds(PreviewGroup.ClientWidth - 248, 0, 120, 24);
   PreviewRefreshButton.Anchors := [akTop, akRight];
   PreviewRefreshButton.Hint := 'Run the plugin functions used by this preview once, using the edited lines. The preview then keeps the returned values.';
   PreviewRefreshButton.ShowHint := True;
@@ -5572,7 +5594,7 @@ begin
   PreviewZoom.Items.Add('3x');
   PreviewZoom.Items.Add('4x');
   PreviewZoom.ItemIndex := 0;
-  PreviewZoom.SetBounds(PreviewGroup.ClientWidth - 304, 0, 60, 23);
+  PreviewZoom.SetBounds(PreviewGroup.ClientWidth - 316, 0, 60, 23);
   PreviewZoom.Anchors := [akTop, akRight];
   PreviewZoom.Hint := 'Fit the whole LCD or zoom to inspect individual pixels.';
   PreviewZoom.ShowHint := True;
@@ -5584,11 +5606,14 @@ begin
     Max(10, PreviewGroup.ClientHeight - 29));
   PreviewScroll.Anchors := [akLeft, akTop, akRight, akBottom];
   PreviewScroll.BorderStyle := bsNone;
+  PreviewScroll.ParentColor := False;
+  PreviewScroll.Color := UiSectionSurface;
   PreviewScroll.HorzScrollBar.Tracking := True;
   PreviewScroll.VertScrollBar.Tracking := True;
   LCDPreview := TLCDPreview.Create(Self);
   LCDPreview.Parent := PreviewScroll;
   LCDPreview.Align := alClient;
+  LCDPreview.Color := UiSectionSurface;
   LCDPreview.Hint := 'Uses the LCD pixel font and a separate char bank. No output is sent to the display.';
   LCDPreview.ShowHint := True;
 
@@ -5597,6 +5622,10 @@ begin
   PreviewTimer.Interval := 200;
   PreviewTimer.OnTimer := PreviewTimerTick;
 
+  ActionAddButton.Caption := '+ Add';
+  ActionMoveUpButton.Caption := '↑ Move up';
+  ActionMoveDownButton.Caption := '↓ Move down';
+  StyleNativeSections(Self);
   LayoutScreenSections;
   LayoutOtherTabs;
   {$IF Defined(CPUX64)}
@@ -5784,7 +5813,7 @@ var
   loop: integer;
 begin
   oEdit := Sender as TMemo;
-  oEdit.Color := $00A1D7A4;
+  oEdit.Color := UiSelectedLine;
 
   for loop := 1 to MaxLines do
   if (ShutdownEditArray[loop] <> Sender) and ShutdownEditArray[loop].Enabled = True then
@@ -6120,9 +6149,11 @@ begin
     PluginMetadataLabel.ShowHint := True;
     PluginExamplesLabel := NewLabel(PluginsTabSheet, 'Examples (click to load)');
     PluginExamplesLabel.Font.Style := [fsBold];
+    PluginExamplesLabel.Font.Color := UiAccentText;
     PluginCommandLabel := NewLabel(PluginsTabSheet, 'Command to insert');
     PluginCommandLabel.Name := 'PluginCommandLabel';
     PluginCommandLabel.Font.Style := [fsBold];
+    PluginCommandLabel.Font.Color := UiAccentText;
     PluginCommandPreview := TEdit.Create(Self);
     PluginCommandPreview.Parent := PluginsTabSheet;
     PluginCommandPreview.Name := 'PluginCommandPreview';
@@ -6154,10 +6185,14 @@ begin
     PluginV2Panel.Parent := PluginsTabSheet;
     PluginV2Panel.Name := 'PluginV2Panel';
     PluginV2Panel.BevelOuter := bvNone;
+    PluginV2Panel.ParentColor := False;
+    PluginV2Panel.ParentBackground := False;
+    PluginV2Panel.Color := UiSectionSurface;
     PluginV2Panel.Caption := '';
     PluginV2Panel.Visible := False;
     PluginFunctionLabel := NewLabel(PluginV2Panel, 'Function and arguments');
     PluginFunctionLabel.Font.Style := [fsBold];
+    PluginFunctionLabel.Font.Color := UiAccentText;
     PluginFunctionCombo := TComboBox.Create(Self);
     PluginFunctionCombo.Parent := PluginV2Panel;
     PluginFunctionCombo.Name := 'PluginFunctionCombo';
@@ -6236,12 +6271,14 @@ begin
   H := PluginsTabSheet.ClientHeight;
   if W < 220 then
   begin
+    Btn_PluginRefresh.Caption := 'Refresh';
     Btn_PluginRefresh.SetBounds(3, 2, 56, 27);
     PluginDiagnosticsButton.SetBounds(63, 2, 74, 27);
     OpenPluginFolderButton.SetBounds(W - 50, 2, 47, 27);
   end
   else
   begin
+    Btn_PluginRefresh.Caption := '↻ Refresh';
     Btn_PluginRefresh.SetBounds(3, 2, 64, 27);
     PluginDiagnosticsButton.SetBounds(72, 2, 84, 27);
     OpenPluginFolderButton.SetBounds(W - 55, 2, 52, 27);
@@ -6386,13 +6423,13 @@ begin
   PreviousStyle := Canvas.Font.Style;
   Canvas.Font.Style := PreviousStyle + [fsBold];
   if not (odSelected in State) then
-    if Catalog.Protocol = ppV2 then Canvas.Font.Color := $00A05010
+    if Catalog.Protocol = ppV2 then Canvas.Font.Color := UiAccentText
     else Canvas.Font.Color := clGrayText;
   Canvas.TextRect(APIRect, APIRect.Left, Rect.Top, APIText);
   Canvas.Font.Style := PreviousStyle;
   if not (odSelected in State) then
   begin
-    if Status = 'Ready' then Canvas.Font.Color := $00006020
+    if Status = 'Ready' then Canvas.Font.Color := UiSuccessText
     else if (Status = 'Unavailable') or (Status = 'Last error') or (Status = 'Configure') then Canvas.Font.Color := clMaroon
     else Canvas.Font.Color := clGrayText;
   end;
@@ -6584,21 +6621,21 @@ begin
   if Pos('Unavailable:', Status) = 1 then
   begin
     ShortStatus := 'Unavailable - see diagnostics';
-    PluginStatusLabel.Font.Color := clMaroon;
+    PluginStatusLabel.Font.Color := UiErrorText;
   end
   else if Pos('Ready', Status) = 1 then
   begin
     if Pos('Last error: Plugin settings:', Status) > 0 then
-    begin ShortStatus := 'Settings need attention'; PluginStatusLabel.Font.Color := clMaroon; end
+    begin ShortStatus := 'Settings need attention'; PluginStatusLabel.Font.Color := UiErrorText; end
     else if Pos('Last error:', Status) > 0 then
-    begin ShortStatus := 'Ready - last call reported an error'; PluginStatusLabel.Font.Color := clMaroon; end
+    begin ShortStatus := 'Ready - last call reported an error'; PluginStatusLabel.Font.Color := UiErrorText; end
     else
     begin
       P := Pos(' | PID', Status);
       if P > 0 then ShortStatus := Copy(Status, 1, P - 1);
       if FPluginFunctionCount > 0 then
         ShortStatus := ShortStatus + ' | ' + IntToStr(FPluginFunctionCount) + ' functions';
-      PluginStatusLabel.Font.Color := $00006020;
+      PluginStatusLabel.Font.Color := UiSuccessText;
     end;
   end
   else PluginStatusLabel.Font.Color := clGrayText;
@@ -7037,7 +7074,7 @@ begin
     CommandText := '';
   end;
   if CommandText <> '' then PluginArgumentNotice.Font.Color := clGrayText
-  else PluginArgumentNotice.Font.Color := clMaroon;
+  else PluginArgumentNotice.Font.Color := UiErrorText;
   PluginArgumentNotice.Caption := Warning;
   PluginArgumentNotice.Hint := Warning;
   if FPluginRawMode and (Length(FPluginDescriptions) > 0) then
@@ -7123,7 +7160,7 @@ begin
   if FPluginHasSettings and (FPluginSettingsWarning <> '') then
   begin
     PluginSettingsLabel.Caption := 'Settings need attention';
-    PluginSettingsLabel.Font.Color := clMaroon;
+    PluginSettingsLabel.Font.Color := UiErrorText;
     PluginSettingsLabel.Hint := FPluginSettingsWarning + LineEnding + Config.filename;
   end;
   PluginSettingsButton.Enabled := FPluginHasSettings;
@@ -7203,6 +7240,7 @@ begin
   try
     Dialog.OnApplySettings := LCDSmartieDisplayForm.Data.ApplyPluginSettings;
     RestoreWindowBounds(Dialog, Self, UnsetWindowPosition, UnsetWindowPosition, Dialog.Width, Dialog.Height);
+    StyleNativeSections(Dialog);
     if Dialog.ShowModal = mrOK then
     begin
       PreviewSignature := '';
@@ -7219,6 +7257,7 @@ begin
   Dialog := TPluginDiagnosticsForm.CreateDiagnostics(Self, LCDSmartieDisplayForm.Data);
   try
     RestoreWindowBounds(Dialog, Self, UnsetWindowPosition, UnsetWindowPosition, Dialog.Width, Dialog.Height);
+    StyleNativeSections(Dialog);
     Dialog.ShowModal;
   finally Dialog.Free; end;
 end;
@@ -7403,6 +7442,7 @@ begin
   colLabel6.Top := 150;
   colLabel6.Left := 80;
   colLabel6.Caption := '$dll';
+  StyleNativeSections(f);
   f.ShowModal;
   CaptureWindowPosition(f, config.DemoColorsFormLeft, config.DemoColorsFormTop);
   FDraftConfig.demoColA:=colButton1.ButtonColor;
@@ -7694,6 +7734,7 @@ begin
       begin
         RestoreWindowBounds(FormEditArray[Loop], Self, config.EditFormPosLeft,
           config.EditFormPosTop, config.EditFormPosWidth, config.EditFormPosHeight);
+        StyleNativeSections(FormEditArray[Loop]);
         FormEditArray[Loop].Show;
       end
       else
@@ -8856,13 +8897,31 @@ begin
   if MainPageControl.ActivePage = TabSheet1 then
     SetWindowLong(DirectPersistCheck.Handle, GWL_STYLE,
       GetWindowLong(DirectPersistCheck.Handle, GWL_STYLE) or BS_MULTILINE);
-  if config.DirectEnabled then DirectStatusLabel.Caption := 'Enabled - receiving external values'
-  else DirectStatusLabel.Caption := 'Disabled - enable and Apply to receive values';
+  if config.DirectEnabled then
+  begin
+    DirectStatusLabel.Caption := 'Enabled - receiving external values';
+    DirectStatusLabel.Font.Color := UiSuccessText;
+  end
+  else
+  begin
+    DirectStatusLabel.Caption := 'Disabled - enable and Apply to receive values';
+    DirectStatusLabel.Font.Color := clGrayText;
+  end;
   if MainPageControl.ActivePage = TabSheet1 then
     SetWindowLong(JsonPersistCheck.Handle, GWL_STYLE,
       GetWindowLong(JsonPersistCheck.Handle, GWL_STYLE) or BS_MULTILINE);
-  if config.JsonEnabled then JsonStatusLabel.Caption := JsonInputStatus
-  else JsonStatusLabel.Caption := 'Disabled - enable and Apply to receive values';
+  if config.JsonEnabled then
+  begin
+    JsonStatusLabel.Caption := JsonInputStatus;
+    // The status text retains the underlying source or error information.
+    if Pos('Ready', JsonStatusLabel.Caption) = 1 then JsonStatusLabel.Font.Color := UiSuccessText
+    else JsonStatusLabel.Font.Color := UiWarningText;
+  end
+  else
+  begin
+    JsonStatusLabel.Caption := 'Disabled - enable and Apply to receive values';
+    JsonStatusLabel.Font.Color := clGrayText;
+  end;
 end;
 
 procedure TSetupForm.DirectPermissionChange(Sender: TObject);
@@ -9071,8 +9130,8 @@ begin
     if Info.Get('Width', 0) > 0 then Detail := Detail + Format(' | Source %dx%d, local %dx%d',
       [Info.Get('Width', 0), Info.Get('Height', 0), config.Width, config.Height]);
     MirrorStatusLabel.Caption := State;
-    if (State = 'Connected') or (State = 'Sharing') then MirrorStatusLabel.Font.Color := $00006020
-    else if (State = 'Error') or (State = 'Reconnecting') or (State = 'Pairing rejected') then MirrorStatusLabel.Font.Color := clMaroon
+    if (State = 'Connected') or (State = 'Sharing') then MirrorStatusLabel.Font.Color := UiSuccessText
+    else if (State = 'Error') or (State = 'Reconnecting') or (State = 'Pairing rejected') then MirrorStatusLabel.Font.Color := UiErrorText
     else MirrorStatusLabel.Font.Color := clWindowText;
     MirrorDetailLabel.Caption := Detail;
     MirrorDetailLabel.Hint := Detail;
@@ -9083,29 +9142,27 @@ begin
       MirrorRenewPending := False;
       MirrorRenewButton.Enabled := True;
       MirrorCodeNotice.Caption := 'New code ready. Previous code revoked.';
-      MirrorCodeNotice.Font.Color := $00006020;
+      MirrorCodeNotice.Font.Color := UiSuccessText;
     end;
     if MirrorPairPending and (State = 'Connected') then
     begin
       MirrorPairPending := False;
       MirrorCodeNotice.Caption := 'Connected. Pairing saved.';
-      MirrorCodeNotice.Font.Color := $00006020;
+      MirrorCodeNotice.Font.Color := UiSuccessText;
     end
     else if MirrorPairPending and (State = 'Pairing rejected') then
     begin
       MirrorPairPending := False;
       MirrorCodeNotice.Caption := 'Pairing rejected. Copy the current code from the source.';
-      MirrorCodeNotice.Font.Color := clMaroon;
+      MirrorCodeNotice.Font.Color := UiErrorText;
     end;
     Colour := MirrorFlowColor(Info, True, config.MirrorRole);
-    MirrorSendLed.Brush.Color := Colour;
-    MirrorSendLed.Pen.Color := Colour;
+    StyleStatusLed(MirrorSendLed, Colour);
     MirrorSendLabel.Caption := 'Sending: ' + MirrorFlowText(Info, True);
     MirrorSendLabel.Hint := MirrorFlowDetail(Info, True);
     MirrorSendLed.Hint := MirrorSendLabel.Hint;
     Colour := MirrorFlowColor(Info, False, config.MirrorRole);
-    MirrorReceiveLed.Brush.Color := Colour;
-    MirrorReceiveLed.Pen.Color := Colour;
+    StyleStatusLed(MirrorReceiveLed, Colour);
     MirrorReceiveLabel.Caption := 'Receiving: ' + MirrorFlowText(Info, False);
     MirrorReceiveLabel.Hint := MirrorFlowDetail(Info, False);
     MirrorReceiveLed.Hint := MirrorReceiveLabel.Hint;
@@ -9137,10 +9194,10 @@ begin
       try
         Clipboard.AsText := Code;
         MirrorCodeNotice.Caption := 'Connection code copied to clipboard.';
-        MirrorCodeNotice.Font.Color := $00006020;
+        MirrorCodeNotice.Font.Color := UiSuccessText;
       except
         MirrorCodeNotice.Caption := 'Clipboard unavailable. Try copying again.';
-        MirrorCodeNotice.Font.Color := clMaroon;
+        MirrorCodeNotice.Font.Color := UiErrorText;
       end;
     end;
   finally Info.Free; end;
@@ -9154,18 +9211,18 @@ begin
     Code := Trim(Clipboard.AsText);
   except
     MirrorCodeNotice.Caption := 'Clipboard unavailable. Try pasting again.';
-    MirrorCodeNotice.Font.Color := clMaroon;
+    MirrorCodeNotice.Font.Color := UiErrorText;
     Exit;
   end;
   if (Pos('SMARTIE1.', Code) <> 1) or (Length(Code) > 4096) then
   begin
     MirrorCodeNotice.Caption := 'No valid connection code in clipboard.';
-    MirrorCodeNotice.Font.Color := clMaroon;
+    MirrorCodeNotice.Font.Color := UiErrorText;
     Exit;
   end;
   MirrorDraftCode := Code;
   MirrorCodeNotice.Caption := 'Connection code pasted. Apply to connect.';
-  MirrorCodeNotice.Font.Color := $00006020;
+  MirrorCodeNotice.Font.Color := UiSuccessText;
 end;
 
 procedure TSetupForm.MirrorRenew(Sender: TObject);

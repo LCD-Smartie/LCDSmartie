@@ -1,6 +1,6 @@
 # LCD Smartie documentation
 
-Development version **5.7.4.199 (5.7 RC2)**.
+Development version **5.7.4.201 (5.7 RC3)**.
 
 ## Users
 
