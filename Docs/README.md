@@ -1,9 +1,11 @@
 # LCD Smartie documentation
 
-Development version **5.7.4.201 (5.7 RC3)**.
+Stable release **5.7.4.202 (LCD Smartie 5.7)**.
 
 ## Users
 
+- [Quick start and terminology](../README.md#getting-started)
+- [Current Setup screenshots](Screenshots.md)
 - [Development changes, migration and compatibility](Development%20Changes.md)
 - [Startup arguments and multiple instances](Startup%20and%20Multiple%20Instances.md)
 - [Network adapter and IP address mappings](Network%20Adapter%20Mapping.md)

@@ -1,3 +1,19 @@
+# LCD Smartie version history
+
+## 5.7 — version 5.7.4.202
+
+- New 64-bit Windows release with modern plugin workers and legacy compatibility.
+- Refined Setup interface, live LCD preview, quick command finder and named screen/theme filters.
+- Dynamic display editor for up to 32 rows and 100 characters per row.
+- Pixel-based custom character editor, global and screen slots, a 32-design library and ten new bar styles.
+- Improved actions with live condition values, reordering and searchable event logs.
+- Stable adapter and address numbering, DHCP-following IP slots and improved performance counter management.
+- Plugin V2 guided descriptions, named calls and per-INI settings.
+- Registry and JSON external data control, plus encrypted remote display mirroring.
+- Safer configuration saving and backup recovery, driver reconnection and diagnostic tools.
+- Scalable main window, Aurora and PositiveLine skins, multi-monitor placement and consistent native interface styling.
+
+See the [complete 5.7 changes](Development%20Changes.md) and the [main README](../README.md) for user guides and examples.
 
 **Changes on v5.6**
 

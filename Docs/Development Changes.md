@@ -1,6 +1,6 @@
-# LCD Smartie 5.7.4.201
+# LCD Smartie 5.7.4.202
 
-RC1 was published as version 5.7.4.198 and RC2 as 5.7.4.199. Version 5.7.4.201 prepares RC3 for review, with the accumulated changes since the 5.6 series.
+The stable 5.7 release is version 5.7.4.202. It consolidates RC1 (5.7.4.198), RC2 (5.7.4.199) and RC3 (5.7.4.201), with current documentation, screen examples and the official versioned build. The following sections describe the accumulated changes since 5.6.
 
 ## RC3 — visual refinements and startup fix
 

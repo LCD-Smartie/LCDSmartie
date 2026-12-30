@@ -77,9 +77,9 @@
       <MajorVersionNr Value="5"/>
       <MinorVersionNr Value="7"/>
       <RevisionNr Value="4"/>
-      <BuildNr Value="201"/>
+      <BuildNr Value="202"/>
       <CharSet Value="04B0"/>
-      <StringTable CompanyName="LCD Smartie Team" FileDescription="LCD Smartie Main Program" InternalName="LCDSmartie.exe" ProductVersion="5.7.4.201"/>
+      <StringTable CompanyName="LCD Smartie Team" FileDescription="LCD Smartie Main Program" InternalName="LCDSmartie.exe" ProductVersion="5.7.4.202"/>
     </VersionInfo>
     <BuildModes Count="4">
       <Item1 Name="32 bit Debug" Default="True"/>
