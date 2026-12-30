@@ -6,7 +6,7 @@ interface
 
 uses
   Windows, SysUtils, Variants, Classes, Graphics, Controls, Forms,
-  Dialogs, ExtCtrls, FONTMGR;
+  Dialogs, ExtCtrls, UConfig, ULCDPreview;
 
 const
   MaxWidth = 100;
@@ -27,13 +27,15 @@ type
     fBackgroundColor : TColor;
     fCaption : string;
     fLineWidth : integer;
-    BackgroundBitmap : TBitmap;
+    FDisplayScale: Integer;
+    FRenderer: TLCDDotRenderer;
+    FGlyphs: TGlyphBank;
+    FDisplayText: String;
     FOnLineClicked   : TNotifyEvent;
 
-    procedure CreateBackground;
-    procedure SendChar(C : byte; CurrentX : byte);
     procedure ScreenWrite(S : string);
     procedure SetLineWidth(NewWidth : integer);
+    procedure SetDisplayScale(Value: Integer);
     procedure SetBackgroundColor(Color : TColor);
     procedure SetForegroundColor(Color : TColor);
   public
@@ -41,6 +43,9 @@ type
     Property OnLineClicked : TNotifyEvent Read FOnLineClicked write FOnLineClicked ;
     property Caption : string read fCaption write ScreenWrite;
     property LineWidth : integer read fLineWidth write SetLineWidth;
+    property DisplayScale: Integer read FDisplayScale write SetDisplayScale;
+    property Renderer: TLCDDotRenderer read FRenderer write FRenderer;
+    procedure SetGlyphs(const Glyphs: TGlyphBank);
     property LineColor : TColor read fBackgroundColor write SetBackgroundColor;
     property FontColor : TColor read fForegroundColor write SetForegroundColor;
     constructor Create(AOwner: TComponent); override;
@@ -51,54 +56,41 @@ implementation
 {$R *.lfm}
 
 uses
-  DEFFONT, lazutf8;
+  DEFFONT, Math, Types;
 
-procedure TLCDLineFrame.SetBackgroundColor(Color : TColor);
+procedure TLCDLineFrame.SetBackgroundColor(Color: TColor);
 begin
-  if (fBackgroundColor = Color) then exit;
+  if fBackgroundColor = Color then Exit;
   fBackgroundColor := Color;
   LCDPanel.Color := Color;
-  with BackgroundBitmap.Canvas do begin
-    Pen.Color := fBackgroundColor;
-    Brush.Color := fBackgroundColor;
-    try
-    Rectangle(0,0,Width,Height); // why this causes exception?
-    except
-      on e:exception do; // keep it happy
-    end;
-  end;
-  FontManager.BackgroundColor := Color;
-  ScreenWrite(fCaption);
+  PaintBox.Invalidate;
 end;
 
-procedure TLCDLineFrame.SetForegroundColor(Color : TColor);
+procedure TLCDLineFrame.SetForegroundColor(Color: TColor);
 begin
-  if (fForegroundColor = Color) then exit;
+  if fForegroundColor = Color then Exit;
   fForegroundColor := Color;
-  FontManager.ForegroundColor := Color;
-  ScreenWrite(fCaption);
+  PaintBox.Invalidate;
 end;
 
-procedure TLCDLineFrame.SetLineWidth(NewWidth : integer);
+procedure TLCDLineFrame.SetLineWidth(NewWidth: Integer);
 begin
-  fLineWidth := NewWidth;
-  Width := NewWidth * 8;
-  CreateBackground;
-  ScreenWrite(fCaption);
-end;
-
-procedure TLCDLineFrame.CreateBackground;
-begin
-  if assigned(BackgroundBitmap) then BackgroundBitmap.Free;
-  BackgroundBitmap := TBitmap.Create;
-  with BackgroundBitmap do begin
-//  Width := fLineWidth*(CharWidth+1);
-    Width := fLineWidth*(CharWidth+3);
-    Height := (CharHeight+1);
-    Canvas.Pen.Color := fBackgroundColor;
-    Canvas.Brush.Color := fBackgroundColor;
-    Canvas.Rectangle(0,0,Width,Height);
+  NewWidth := EnsureRange(NewWidth, 1, MaxWidth);
+  if fLineWidth <> NewWidth then
+  begin
+    fLineWidth := NewWidth;
+    PaintBox.Invalidate;
   end;
+  Width := NewWidth * 8 * FDisplayScale;
+end;
+
+procedure TLCDLineFrame.SetDisplayScale(Value: Integer);
+begin
+  if Value <> 2 then Value := 1;
+  if FDisplayScale = Value then Exit;
+  FDisplayScale := Value;
+  Width := fLineWidth * 8 * FDisplayScale;
+  PaintBox.Invalidate;
 end;
 
 constructor TLCDLineFrame.Create(AOwner: TComponent);
@@ -106,89 +98,68 @@ begin
   inherited;
   fForegroundColor := clBlack;
   fBackgroundColor := clWhite;
-  BackgroundBitmap := nil;
   fLineWidth := DefaultWidth;
+  FDisplayScale := 1;
   fCaption := '';
-  CreateBackground;
+end;
+
+procedure TLCDLineFrame.SetGlyphs(const Glyphs: TGlyphBank);
+var Index, Slot: Integer; Repaint: Boolean;
+begin
+  if CompareMem(@FGlyphs, @Glyphs, SizeOf(FGlyphs)) then Exit;
+  Repaint := False;
+  for Index := 1 to Min(Length(FDisplayText), fLineWidth) do
+  begin
+    Slot := LCDGlyphSlot(Ord(FDisplayText[Index]));
+    if (Slot > 0) and not CompareMem(@FGlyphs[Slot], @Glyphs[Slot], SizeOf(TCustomArray)) then
+    begin
+      Repaint := True;
+      Break;
+    end;
+  end;
+  FGlyphs := Glyphs;
+  if Repaint then PaintBox.Invalidate;
 end;
 
 procedure TLCDLineFrame.PaintBoxPaint(Sender: TObject);
-var
-  DestRect : TRect;
+var CellWidth, Pitch, DotSize, XStart, YStart, Columns: Integer;
 begin
-  with DestRect do begin
-    Top := 2;
-    Bottom := PaintBox.Height+1;
-    Left := 2;
-    Right := PaintBox.Width+1;
+  PaintBox.Canvas.Brush.Color := fBackgroundColor;
+  PaintBox.Canvas.FillRect(PaintBox.ClientRect);
+  if not Assigned(FRenderer) then Exit;
+  CellWidth := 8 * FDisplayScale;
+  Columns := Min(fLineWidth, PaintBox.Width div CellWidth);
+  if Columns <= 0 then Exit;
+  // At 2x the wider cells accommodate the preview's 3-pixel pitch and 2-pixel dots.
+  // The actual number of LCD columns and the surrounding skin stay the same.
+  if FDisplayScale = 2 then
+  begin
+    Pitch := 3;
+    DotSize := 2;
+  end
+  else
+  begin
+    Pitch := 1;
+    DotSize := 1;
   end;
-  PaintBox.Canvas.StretchDraw(DestRect,BackgroundBitmap);
+  XStart := (CellWidth - ((CharWidth - 1) * Pitch + DotSize)) div 2;
+  YStart := Max(0, (PaintBox.Height - ((CharHeight - 1) * Pitch + DotSize)) div 2);
+  FRenderer.Configure(FGlyphs, fForegroundColor, fBackgroundColor,
+    Pitch, Pitch, DotSize, DotSize, True);
+  FRenderer.DrawRow(PaintBox.Canvas, FDisplayText, Columns, XStart, YStart, CellWidth);
 end;
 
 procedure TLCDLineFrame.PaintBoxClick(Sender: TObject);
 begin
-  If Assigned(FOnLineClicked) Then
-    Self.OnLineClicked(Self);
+  if Assigned(FOnLineClicked) then FOnLineClicked(Self);
 end;
 
-procedure TLCDLineFrame.SendChar(C : byte; CurrentX : byte);
-var
-  CurChar : TBitmap;
-  DestRect : TRect;
-  SrcRect : TRect;
+procedure TLCDLineFrame.ScreenWrite(S: String);
 begin
-// this really needs a better more universal method....
-  if (C > 128) then begin
-    case C of
-      176 : C := 0;
-      158 : C := 1;
-      131..136 : dec(C);
-      else C := C;
-    end;
-  end;
-  if (C < 32) then C := 128 + (C mod 8);
-// this really needs a better more universal method....
-  CurChar := FontManager.ColorFont[C];
-
-  with SrcRect do begin
-    Left := 0;
-    Right := CharWidth;
-    Top := 0;
-    Bottom := CharHeight;
-  end;
-  with DestRect do begin
-    Top := 0;
-    Bottom := CharHeight;
-    Left := (CurrentX-1)*(CharWidth+3);
-    Right := Left + CharWidth;
-  end;
-  BackgroundBitmap.Canvas.CopyRect(DestRect,CurChar.Canvas,SrcRect);
-end;
-
-procedure TLCDLineFrame.ScreenWrite(S : string);
-var
-  C : byte;
-  Loop : integer;
-  Index : integer;
-  bAmpersand : boolean;
-begin
+  if fCaption = S then Exit;
   fCaption := S;
-  S := Copy(S+'                                                                                                   ', 1, fLineWidth);
-  bAmpersand := false;
-  Index:=1;
-  for Loop := 1 to length(S) do begin
-    C := ord(S[Loop]);
-// filter out double ampersands
-    if (not bAmpersand) then
-      begin
-        SendChar(C, Index);
-        Inc(Index);
-        bAmpersand := (C = $26);
-      end
-    else
-      bAmpersand := false;
-  end;
-  PaintBoxPaint(nil);
+  FDisplayText := StringReplace(S, '&&', '&', [rfReplaceAll]);
+  PaintBox.Invalidate;
 end;
 
 end.

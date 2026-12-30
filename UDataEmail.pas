@@ -181,11 +181,7 @@ begin
         on E: Exception do
         begin
           fDataLock.Enter();
-          case (config.ExceptionOption) of
-            0: exceptionString := '[email: ' + E.Message + ']';
-            1: exceptionString := config.ExceptionText;
-            2: exceptionString := ''
-          end;
+          exceptionString := CacheScreenException('[email: ' + E.Message + ']');
           try
             fMail[AccountLoop].messages := 0;
             fMail[AccountLoop].lastSubject := exceptionString;
@@ -213,9 +209,9 @@ begin
         line := StringReplace(line, EmailCountKey + IntToStr(AccountLoop) + EmailKeyPostfix,
           IntToStr(fMail[AccountLoop].messages), [rfReplaceAll]);
         line := StringReplace(line, EmailSubjectKey + IntToStr(AccountLoop) + EmailKeyPostfix,
-          fMail[AccountLoop].lastSubject, [rfReplaceAll]);
+          RenderCachedScreenValue(fMail[AccountLoop].lastSubject), [rfReplaceAll]);
         line := StringReplace(line, EmailFromKey + IntToStr(AccountLoop) + EmailKeyPostfix,
-          fMail[AccountLoop].lastFrom, [rfReplaceAll]);
+          RenderCachedScreenValue(fMail[AccountLoop].lastFrom), [rfReplaceAll]);
       end;
     finally
       fDataLock.Leave();

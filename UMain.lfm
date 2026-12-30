@@ -24,7 +24,7 @@ object LCDSmartieDisplayForm: TLCDSmartieDisplayForm
   OnShow = FormShow
   ParentBiDiMode = False
   ParentDoubleBuffered = False
-  Position = poDefault
+  Position = poDesigned
   SnapOptions.SnapToMonitor = True
   SnapOptions.SnapToForms = True
   LCLVersion = '3.2.0.0'

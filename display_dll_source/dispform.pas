@@ -11,7 +11,7 @@ uses
 
 const
   MaxWidth = 100;
-  MaxHeight = 8;
+  MaxHeight = 32;
   CharWidth = 5;
   CharHeight = 8;
   SWP_NOMOVE = $0002;

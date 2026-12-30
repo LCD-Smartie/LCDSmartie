@@ -762,118 +762,112 @@ var
   exceptionString: string;
 begin
 
-  fDataLock.Enter();
-  if (pos(SysKey,Line) > 0) then
+  if Pos(SysKey, Line) > 0 then
   begin
-    while decodeArgs(line, ApplicationActiveKey, maxArgs, args, prefix, postfix, numargs) do
+    while DecodeArgs(Line, ApplicationActiveKey, MaxArgs, args, prefix, postfix, numargs) do
     begin
-      Line := prefix;
-      Line := Line + inttostr(isapplicationactive(LCDSmartieDisplayForm.Data.change(args[1]))) + postfix;
-    end;
-  end;
-  fDataLock.Leave();
-  fDataLock.Enter();
-  if (pos(SysKey,Line) > 0) then
-  begin
-    while decodeArgs(line, CPUCoreUsageKey, maxArgs, args, prefix, postfix, numargs) do
-    begin
-      cpuval := '0';
       try
-        RequiredParameters(numargs, 1, 2);
-        if numargs = 2 then
-          cpuname := stripspaces(LCDSmartieDisplayForm.Data.change(args[1]))+','+stripspaces(LCDSmartieDisplayForm.Data.change(args[2]))
-        else if numargs = 1 then
-          cpuname := stripspaces(LCDSmartieDisplayForm.Data.change(args[1]))
-        else
-          raise Exception.Create('Bad parameters');
-
-        for i := 0 to length(CPUUsageArray) - 1  do
-          if CPUUsageArray[i].name = cpuname then
-            cpuval := Format('%.0f', [CPUUsageArray[i].value]);
-
-        Line := prefix + cpuval + postfix
+        RequiredParameters(numargs, 1, 1);
+        Line := prefix + IntToStr(isapplicationactive(LCDSmartieDisplayForm.Data.change(args[1]))) + postfix;
       except
         on E: Exception do
-        begin
-          case (config.ExceptionOption) of
-            0: exceptionString := '[SysCPUCoreusage: ' + CleanString(E.Message) + ']';
-            1: exceptionString := config.ExceptionText;
-            2: exceptionString := ''
-          end;
-
-          line := prefix + exceptionString + postfix;
-        end;
+          Line := prefix + PrintException('[Application active: ' + E.Message + ']') + postfix;
       end;
     end;
-  end;
 
-  fDataLock.Leave();
-  fDataLock.Enter();
-  if (pos(SysKey,Line) > 0) then
-  begin
-    while decodeArgs(line, CPUCoreSpeedKey, maxArgs, args, prefix, postfix, numargs) do
+    while DecodeArgs(Line, CPUCoreUsageKey, MaxArgs, args, prefix, postfix, numargs) do
     begin
-      cpuval := '0';
       try
         RequiredParameters(numargs, 1, 2);
+        cpuname := stripspaces(LCDSmartieDisplayForm.Data.change(args[1]));
         if numargs = 2 then
-        begin
-          cpuname := stripspaces(LCDSmartieDisplayForm.Data.change(args[1]))+','+stripspaces(LCDSmartieDisplayForm.Data.change(args[2]));
-          for i := 0 to length(CPUPerformanceArray) - 1  do
-          if CPUPerformanceArray[i].name = cpuname then
+          cpuname := cpuname + ',' + stripspaces(LCDSmartieDisplayForm.Data.change(args[2]));
+        cpuval := '0';
+        // Evaluate commands before taking the data lock: nested evaluation can
+        // enter other data providers or wait for a plugin worker.
+        fDataLock.Enter;
+        try
+          for i := 0 to Length(CPUUsageArray) - 1 do
+            if CPUUsageArray[i].name = cpuname then
+              cpuval := Format('%.0f', [CPUUsageArray[i].value]);
+        finally
+          fDataLock.Leave;
+        end;
+        Line := prefix + cpuval + postfix;
+      except
+        on E: Exception do
+          Line := prefix + PrintException('[SysCPUCoreusage: ' + CleanString(E.Message) + ']') + postfix;
+      end;
+    end;
+
+    while DecodeArgs(Line, CPUCoreSpeedKey, MaxArgs, args, prefix, postfix, numargs) do
+    begin
+      try
+        RequiredParameters(numargs, 1, 2);
+        cpuname := stripspaces(LCDSmartieDisplayForm.Data.change(args[1]));
+        if numargs = 2 then
+          cpuname := cpuname + ',' + stripspaces(LCDSmartieDisplayForm.Data.change(args[2]));
+        cpuval := '0';
+        fDataLock.Enter;
+        try
+          if numargs = 2 then
+          begin
+            for i := 0 to Length(CPUPerformanceArray) - 1 do
+              if CPUPerformanceArray[i].name = cpuname then
+                cpuval := Format('%.0f', [CPUPerformanceArray[i].value]);
+          end
+          else
+          begin
+            i := StrToInt(cpuname);
+            if (i < 0) or (i >= Length(CPUPerformanceArray)) then
+              raise ERangeError.Create('CPU core index out of range');
             cpuval := Format('%.0f', [CPUPerformanceArray[i].value]);
-        end
-        else if numargs = 1 then
-        begin
-          cpuname := stripspaces(LCDSmartieDisplayForm.Data.change(args[1]));
-          cpuval := Format('%.0f', [CPUPerformanceArray[strtoint(cpuname)].value]);
-        end
-        else
-          raise Exception.Create('Bad parameters');
-
-        Line := prefix + cpuval + postfix
+          end;
+        finally
+          fDataLock.Leave;
+        end;
+        Line := prefix + cpuval + postfix;
       except
         on E: Exception do
-        begin
-          case (config.ExceptionOption) of
-            0: exceptionString := '[SysCPUCoreSpeed: ' + CleanString(E.Message) + ']';
-            1: exceptionString := config.ExceptionText;
-            2: exceptionString := ''
-          end;
-
-          line := prefix + exceptionString + postfix;
-        end;
-
+          Line := prefix + PrintException('[SysCPUCoreSpeed: ' + CleanString(E.Message) + ']') + postfix;
       end;
     end;
-   end;
-  fDataLock.Leave();
-  fDataLock.Enter();
-  if (pos(SysKey,Line) > 0) then
-  begin
-    Line := StringReplace(line, CPUTypeKey, CPUType, [rfReplaceAll]);
-    Line := StringReplace(line, CPUUseKey, Format('%.0f', [CPUUse]), [rfReplaceAll]);
-    Line := StringReplace(line, CPUSpeedMhzKey, Format('%.0f', [CPUSpeed]), [rfReplaceAll]);
-    Line := StringReplace(line, CPUSpeedGhzKey, Format('%.2f', [CPUSpeed / 1000]) , [rfReplaceAll]);
   end;
-  fDataLock.Leave();
   fDataLock.Enter();
-  if (pos(SysKey,Line) > 0) then
-  begin
-    Line := StringReplace(line, UserNameKey, STUsername, [rfReplaceAll]);
-    Line := StringReplace(line, ComputerNameKey, STcomputername, [rfReplaceAll]);
-    line := StringReplace(line, UpTimeKey, uptimereg, [rfReplaceAll]);
-    line := StringReplace(line, UpTimeShortKey, uptimeregs, [rfReplaceAll]);
+  try
+    if (pos(SysKey,Line) > 0) then
+    begin
+      Line := StringReplace(line, CPUTypeKey, CPUType, [rfReplaceAll]);
+      Line := StringReplace(line, CPUUseKey, Format('%.0f', [CPUUse]), [rfReplaceAll]);
+      Line := StringReplace(line, CPUSpeedMhzKey, Format('%.0f', [CPUSpeed]), [rfReplaceAll]);
+      Line := StringReplace(line, CPUSpeedGhzKey, Format('%.2f', [CPUSpeed / 1000]) , [rfReplaceAll]);
+    end;
+  finally
+    fDataLock.Leave();
   end;
-  fDataLock.Leave();
   fDataLock.Enter();
-  if (pos(SysKey,Line) > 0) then
-  begin
-    Line := StringReplace(line, ScreensaverActiveKey, inttostr(isscreensaveractive), [rfReplaceAll]);
-    Line := StringReplace(line, FullScreenGameActiveKey, FullScreenGameActive, [rfReplaceAll]);
-    Line := StringReplace(line, FullScreenAppActiveKey, FullScreenAppActive, [rfReplaceAll]);
+  try
+    if (pos(SysKey,Line) > 0) then
+    begin
+      Line := StringReplace(line, UserNameKey, STUsername, [rfReplaceAll]);
+      Line := StringReplace(line, ComputerNameKey, STcomputername, [rfReplaceAll]);
+      line := StringReplace(line, UpTimeKey, uptimereg, [rfReplaceAll]);
+      line := StringReplace(line, UpTimeShortKey, uptimeregs, [rfReplaceAll]);
+    end;
+  finally
+    fDataLock.Leave();
   end;
-  fDataLock.Leave();
+  fDataLock.Enter();
+  try
+    if (pos(SysKey,Line) > 0) then
+    begin
+      Line := StringReplace(line, ScreensaverActiveKey, inttostr(isscreensaveractive), [rfReplaceAll]);
+      Line := StringReplace(line, FullScreenGameActiveKey, FullScreenGameActive, [rfReplaceAll]);
+      Line := StringReplace(line, FullScreenAppActiveKey, FullScreenAppActive, [rfReplaceAll]);
+    end;
+  finally
+    fDataLock.Leave();
+  end;
 
   if (pos(MemKey,Line) > 0) then begin
     fDataLock.Enter;

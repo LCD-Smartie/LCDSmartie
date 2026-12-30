@@ -43,17 +43,17 @@ begin
   begin
     fDataLock.Enter();
     try
-      line := StringReplace(line, '$FOLDlastwu', foldLastWU, [rfReplaceAll]);
-      line := StringReplace(line, '$FOLDact50min', foldActClientsFiftyMin, [rfReplaceAll]);
-      line := StringReplace(line, '$FOLDactweek', foldActClientsWeek, [rfReplaceAll]);
-      line := StringReplace(line, '$FOLDteamname', foldTeamName, [rfReplaceAll]);
-      line := StringReplace(line, '$FOLDteamscore', foldTeamScore, [rfReplaceAll]);
-      line := StringReplace(line, '$FOLDteamwu', foldTeamWU, [rfReplaceAll]);
-      line := StringReplace(line, '$FOLDteamlastwu', foldTeamLastWU, [rfReplaceAll]);
-      line := StringReplace(line, '$FOLDscore', foldScore, [rfReplaceAll]);
-      line := StringReplace(line, '$FOLDrank', foldRank, [rfReplaceAll]);
-      line := StringReplace(line, '$FOLDwu', foldWU, [rfReplaceAll]);
-      line := StringReplace(line, '$FOLDUser', foldUser, [rfReplaceAll]);
+      line := StringReplace(line, '$FOLDlastwu', RenderCachedScreenValue(foldLastWU), [rfReplaceAll]);
+      line := StringReplace(line, '$FOLDact50min', RenderCachedScreenValue(foldActClientsFiftyMin), [rfReplaceAll]);
+      line := StringReplace(line, '$FOLDactweek', RenderCachedScreenValue(foldActClientsWeek), [rfReplaceAll]);
+      line := StringReplace(line, '$FOLDteamname', RenderCachedScreenValue(foldTeamName), [rfReplaceAll]);
+      line := StringReplace(line, '$FOLDteamscore', RenderCachedScreenValue(foldTeamScore), [rfReplaceAll]);
+      line := StringReplace(line, '$FOLDteamwu', RenderCachedScreenValue(foldTeamWU), [rfReplaceAll]);
+      line := StringReplace(line, '$FOLDteamlastwu', RenderCachedScreenValue(foldTeamLastWU), [rfReplaceAll]);
+      line := StringReplace(line, '$FOLDscore', RenderCachedScreenValue(foldScore), [rfReplaceAll]);
+      line := StringReplace(line, '$FOLDrank', RenderCachedScreenValue(foldRank), [rfReplaceAll]);
+      line := StringReplace(line, '$FOLDwu', RenderCachedScreenValue(foldWU), [rfReplaceAll]);
+      line := StringReplace(line, '$FOLDUser', RenderCachedScreenValue(foldUser), [rfReplaceAll]);
     finally
       fDataLock.Leave();
     end;
@@ -119,11 +119,7 @@ begin
     on E: Exception do
     begin
       fDataLock.Enter();
-      case (config.ExceptionOption) of
-        0: exceptionString := '[fold: ' + E.Message + ']';
-        1: exceptionString := config.ExceptionText;
-        2: exceptionString := ''
-      end;
+      exceptionString := CacheScreenException('[fold: ' + E.Message + ']');
       try
         foldLastWU := exceptionString;
         foldActClientsWeek := exceptionString;

@@ -30,12 +30,12 @@ type
 implementation
 
 uses
-  ActiveX,Dialogs,SysUtils;
+  ActiveX, Windows, SysUtils;
 
 constructor TDataThread.Create(AInterval : longint);
 begin
   fInterval := AInterval;
-  fDataLock := TCriticalSection.Create;
+  fDataLock := SyncObjs.TCriticalSection.Create;
   FreeOnTerminate := false;
   inherited Create(true);  // create in suspended mode;
 end;
@@ -74,30 +74,51 @@ end;
 
 procedure TDataThread.Execute;
 var
-  WaitLoop : longint;
+  WaitLoop: LongInt;
+  COMInitialized: Boolean;
+  LastError: String;
 begin
-  //if UsesCOMObjects then coinitialize(nil);  // required for XML COM object
+  COMInitialized := False;
+  LastError := '';
+  if UsesCOMObjects then COMInitialized := Succeeded(CoInitialize(nil));
   try
-    while not Terminated do begin
-      DoUpdate;
-      fRefresh := false;
-      for WaitLoop := 1 to (fInterval div 10)-20 do begin
-        sleep(10);
-        if Terminated or fRefresh then break;
+    while not Terminated do
+    begin
+      try
+        DoUpdate;
+        LastError := '';
+      except
+        on E: Exception do
+        begin
+          if Terminated then Break;
+          // An unexpected provider failure must not permanently stop updates.
+          if LastError <> E.Message then
+          begin
+            LastError := E.Message;
+            OutputDebugString(PChar(ClassName + ': ' + E.Message));
+          end;
+          for WaitLoop := 1 to 25 do
+          begin
+            if Terminated then Break;
+            Sleep(10);
+          end;
+        end;
       end;
-      if not Terminated then sleep(10);  // minimum sleep interval upon external refresh call
+      fRefresh := False;
+      for WaitLoop := 1 to (fInterval div 10)-20 do
+      begin
+        if Terminated or fRefresh then Break;
+        Sleep(10);
+      end;
+      if not Terminated then Sleep(10);
     end;
-  except
-    // trap EExiting exception when terminating thread
-    on E:Exception do
-      //MessageDlg('Exception in data thread: '+E.Message,mtError,[mbOK],0);
+  finally
+    if COMInitialized then CoUninitialize;
   end;
-  if UsesCOMObjects then CoUninitialize;     // required for XML COM object
 end;
 
 procedure TDataThread.DoUpdate;
 begin
-  // stub, override this virtual method
 end;
 
 procedure TDataThread.ResolveVariables(var Line : string);

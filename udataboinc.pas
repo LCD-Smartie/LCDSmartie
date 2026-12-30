@@ -36,6 +36,7 @@ type
 
 type
   TBoincStats = record
+    ErrorText: string;
     BaseURL: string;
     authenticator: string;
     id: string;
@@ -53,28 +54,9 @@ type
 
 Const
   EmptyBoincStats: TBoincStats =
-   (id: 'BOINC: this server entry not configured';
-    cpid: 'BOINC: this server entry not configured';
-    create_time: 'BOINC: this server entry not configured';
-    name: 'BOINC: this server entry not configured';
-    country: 'BOINC: this server entry not configured';
-    total_credit: 'BOINC: this server entry not configured';
-    expavg_credit: 'BOINC: this server entry not configured';
-    expavg_time: 'BOINC: this server entry not configured';
-    teamid: 'BOINC: this server entry not configured';
-    url: 'BOINC: this server entry not configured');
-
+    (ErrorText: 'BOINC: this server entry not configured');
   DisabledBoincStats: TBoincStats =
-   (id: 'BOINC: boinc is disabled';
-    cpid: 'BOINC: boinc is disabled';
-    create_time: 'BOINC: boinc is disabled';
-    name: 'BOINC: boinc is disabled';
-    country: 'BOINC: boinc is disabled';
-    total_credit: 'BOINC: boinc is disabled';
-    expavg_credit: 'BOINC: boinc is disabled';
-    expavg_time: 'BOINC: boinc is disabled';
-    teamid: 'BOINC: boinc is disabled';
-    url: 'BOINC: boinc is disabled');
+    (ErrorText: 'BOINC: boinc is disabled');
 
 type
   TBOINCDataThread = class(TURLThread)
@@ -113,6 +95,15 @@ end;
 procedure TBOINCDataThread.ResolveVariables(var Line : string);
 var
   i, j: integer;
+
+  function ReadStat(const Value: String): String;
+  begin
+    if BoincStats[i].ErrorText <> '' then
+      Result := PrintException(BoincStats[i].ErrorText)
+    else
+      Result := Value;
+  end;
+
 begin
   if (pos('$BOINC', line) <> 0) then
   begin
@@ -120,41 +111,41 @@ begin
     try
       for i := 1 to maxBoincAccounts do
       begin
-        line := StringReplace(line, '$BOINCid('+inttostr(i)+')', BoincStats[i].id, [rfReplaceAll]);
-        line := StringReplace(line, '$BOINCcpid('+inttostr(i)+')', BoincStats[i].cpid, [rfReplaceAll]);
-        line := StringReplace(line, '$BOINCcreate_time('+inttostr(i)+')', BoincStats[i].create_time, [rfReplaceAll]);
-        line := StringReplace(line, '$BOINCname('+inttostr(i)+')', BoincStats[i].name, [rfReplaceAll]);
-        line := StringReplace(line, '$BOINCcountry('+inttostr(i)+')', BoincStats[i].country, [rfReplaceAll]);
-        line := StringReplace(line, '$BOINCtotal_credit('+inttostr(i)+')', BoincStats[i].total_credit, [rfReplaceAll]);
-        line := StringReplace(line, '$BOINCexpavg_credit('+inttostr(i)+')', BoincStats[i].expavg_credit, [rfReplaceAll]);
-        line := StringReplace(line, '$BOINCexpavg_time('+inttostr(i)+')', BoincStats[i].expavg_time, [rfReplaceAll]);
-        line := StringReplace(line, '$BOINCteamid('+inttostr(i)+')', BoincStats[i].teamid, [rfReplaceAll]);
-        line := StringReplace(line, '$BOINCurl('+inttostr(i)+')', BoincStats[i].url, [rfReplaceAll]);
+        line := StringReplace(line, '$BOINCid('+inttostr(i)+')', ReadStat(BoincStats[i].id), [rfReplaceAll]);
+        line := StringReplace(line, '$BOINCcpid('+inttostr(i)+')', ReadStat(BoincStats[i].cpid), [rfReplaceAll]);
+        line := StringReplace(line, '$BOINCcreate_time('+inttostr(i)+')', ReadStat(BoincStats[i].create_time), [rfReplaceAll]);
+        line := StringReplace(line, '$BOINCname('+inttostr(i)+')', ReadStat(BoincStats[i].name), [rfReplaceAll]);
+        line := StringReplace(line, '$BOINCcountry('+inttostr(i)+')', ReadStat(BoincStats[i].country), [rfReplaceAll]);
+        line := StringReplace(line, '$BOINCtotal_credit('+inttostr(i)+')', ReadStat(BoincStats[i].total_credit), [rfReplaceAll]);
+        line := StringReplace(line, '$BOINCexpavg_credit('+inttostr(i)+')', ReadStat(BoincStats[i].expavg_credit), [rfReplaceAll]);
+        line := StringReplace(line, '$BOINCexpavg_time('+inttostr(i)+')', ReadStat(BoincStats[i].expavg_time), [rfReplaceAll]);
+        line := StringReplace(line, '$BOINCteamid('+inttostr(i)+')', ReadStat(BoincStats[i].teamid), [rfReplaceAll]);
+        line := StringReplace(line, '$BOINCurl('+inttostr(i)+')', ReadStat(BoincStats[i].url), [rfReplaceAll]);
 
         if (pos('$BOINCHost', line) <> 0) then
         begin
           for j := 1 to MaxHosts do
           begin
-            line := StringReplace(line, '$BOINCHostid('+inttostr(i)+','+inttostr(j)+')', BoincStats[i].hoststats[j].id, [rfReplaceAll]);
-            line := StringReplace(line, '$BOINCHostcreate_time('+inttostr(i)+','+inttostr(j)+')', BoincStats[i].hoststats[j].create_time, [rfReplaceAll]);
-            line := StringReplace(line, '$BOINCHostrpc_seqno('+inttostr(i)+','+inttostr(j)+')', BoincStats[i].hoststats[j].rpc_seqno, [rfReplaceAll]);
-            line := StringReplace(line, '$BOINCHostrpc_time('+inttostr(i)+','+inttostr(j)+')', BoincStats[i].hoststats[j].rpc_time, [rfReplaceAll]);
-            line := StringReplace(line, '$BOINCHosthost_cpid('+inttostr(i)+','+inttostr(j)+')', BoincStats[i].hoststats[j].host_cpid, [rfReplaceAll]);
-            line := StringReplace(line, '$BOINCHosttotal_credit('+inttostr(i)+','+inttostr(j)+')', BoincStats[i].hoststats[j].total_credit, [rfReplaceAll]);
-            line := StringReplace(line, '$BOINCHostexpavg_credit('+inttostr(i)+','+inttostr(j)+')', BoincStats[i].hoststats[j].expavg_credit, [rfReplaceAll]);
-            line := StringReplace(line, '$BOINCHostexpavg_time('+inttostr(i)+','+inttostr(j)+')', BoincStats[i].hoststats[j].expavg_time, [rfReplaceAll]);
-            line := StringReplace(line, '$BOINCHostdomain_name('+inttostr(i)+','+inttostr(j)+')', BoincStats[i].hoststats[j].domain_name, [rfReplaceAll]);
-            line := StringReplace(line, '$BOINCHostp_ncpus('+inttostr(i)+','+inttostr(j)+')', BoincStats[i].hoststats[j].p_ncpus, [rfReplaceAll]);
-            line := StringReplace(line, '$BOINCHostp_vendor('+inttostr(i)+','+inttostr(j)+')', BoincStats[i].hoststats[j].p_vendor, [rfReplaceAll]);
-            line := StringReplace(line, '$BOINCHostp_model('+inttostr(i)+','+inttostr(j)+')', BoincStats[i].hoststats[j].p_model, [rfReplaceAll]);
-            line := StringReplace(line, '$BOINCHostp_fpops('+inttostr(i)+','+inttostr(j)+')', BoincStats[i].hoststats[j].p_fpops, [rfReplaceAll]);
-            line := StringReplace(line, '$BOINCHostp_iops('+inttostr(i)+','+inttostr(j)+')', BoincStats[i].hoststats[j].p_iops, [rfReplaceAll]);
-            line := StringReplace(line, '$BOINCHostos_name('+inttostr(i)+','+inttostr(j)+')', BoincStats[i].hoststats[j].os_name, [rfReplaceAll]);
-            line := StringReplace(line, '$BOINCHostos_version('+inttostr(i)+','+inttostr(j)+')', BoincStats[i].hoststats[j].os_version, [rfReplaceAll]);
-            line := StringReplace(line, '$BOINCHostm_nbytes('+inttostr(i)+','+inttostr(j)+')', BoincStats[i].hoststats[j].m_nbytes, [rfReplaceAll]);
-            line := StringReplace(line, '$BOINCHostd_free('+inttostr(i)+','+inttostr(j)+')', BoincStats[i].hoststats[j].d_free, [rfReplaceAll]);
-            line := StringReplace(line, '$BOINCHostd_total('+inttostr(i)+','+inttostr(j)+')', BoincStats[i].hoststats[j].d_total, [rfReplaceAll]);
-            line := StringReplace(line, '$BOINCHostvenue('+inttostr(i)+','+inttostr(j)+')', BoincStats[i].hoststats[j].venue, [rfReplaceAll]);
+            line := StringReplace(line, '$BOINCHostid('+inttostr(i)+','+inttostr(j)+')', ReadStat(BoincStats[i].hoststats[j].id), [rfReplaceAll]);
+            line := StringReplace(line, '$BOINCHostcreate_time('+inttostr(i)+','+inttostr(j)+')', ReadStat(BoincStats[i].hoststats[j].create_time), [rfReplaceAll]);
+            line := StringReplace(line, '$BOINCHostrpc_seqno('+inttostr(i)+','+inttostr(j)+')', ReadStat(BoincStats[i].hoststats[j].rpc_seqno), [rfReplaceAll]);
+            line := StringReplace(line, '$BOINCHostrpc_time('+inttostr(i)+','+inttostr(j)+')', ReadStat(BoincStats[i].hoststats[j].rpc_time), [rfReplaceAll]);
+            line := StringReplace(line, '$BOINCHosthost_cpid('+inttostr(i)+','+inttostr(j)+')', ReadStat(BoincStats[i].hoststats[j].host_cpid), [rfReplaceAll]);
+            line := StringReplace(line, '$BOINCHosttotal_credit('+inttostr(i)+','+inttostr(j)+')', ReadStat(BoincStats[i].hoststats[j].total_credit), [rfReplaceAll]);
+            line := StringReplace(line, '$BOINCHostexpavg_credit('+inttostr(i)+','+inttostr(j)+')', ReadStat(BoincStats[i].hoststats[j].expavg_credit), [rfReplaceAll]);
+            line := StringReplace(line, '$BOINCHostexpavg_time('+inttostr(i)+','+inttostr(j)+')', ReadStat(BoincStats[i].hoststats[j].expavg_time), [rfReplaceAll]);
+            line := StringReplace(line, '$BOINCHostdomain_name('+inttostr(i)+','+inttostr(j)+')', ReadStat(BoincStats[i].hoststats[j].domain_name), [rfReplaceAll]);
+            line := StringReplace(line, '$BOINCHostp_ncpus('+inttostr(i)+','+inttostr(j)+')', ReadStat(BoincStats[i].hoststats[j].p_ncpus), [rfReplaceAll]);
+            line := StringReplace(line, '$BOINCHostp_vendor('+inttostr(i)+','+inttostr(j)+')', ReadStat(BoincStats[i].hoststats[j].p_vendor), [rfReplaceAll]);
+            line := StringReplace(line, '$BOINCHostp_model('+inttostr(i)+','+inttostr(j)+')', ReadStat(BoincStats[i].hoststats[j].p_model), [rfReplaceAll]);
+            line := StringReplace(line, '$BOINCHostp_fpops('+inttostr(i)+','+inttostr(j)+')', ReadStat(BoincStats[i].hoststats[j].p_fpops), [rfReplaceAll]);
+            line := StringReplace(line, '$BOINCHostp_iops('+inttostr(i)+','+inttostr(j)+')', ReadStat(BoincStats[i].hoststats[j].p_iops), [rfReplaceAll]);
+            line := StringReplace(line, '$BOINCHostos_name('+inttostr(i)+','+inttostr(j)+')', ReadStat(BoincStats[i].hoststats[j].os_name), [rfReplaceAll]);
+            line := StringReplace(line, '$BOINCHostos_version('+inttostr(i)+','+inttostr(j)+')', ReadStat(BoincStats[i].hoststats[j].os_version), [rfReplaceAll]);
+            line := StringReplace(line, '$BOINCHostm_nbytes('+inttostr(i)+','+inttostr(j)+')', ReadStat(BoincStats[i].hoststats[j].m_nbytes), [rfReplaceAll]);
+            line := StringReplace(line, '$BOINCHostd_free('+inttostr(i)+','+inttostr(j)+')', ReadStat(BoincStats[i].hoststats[j].d_free), [rfReplaceAll]);
+            line := StringReplace(line, '$BOINCHostd_total('+inttostr(i)+','+inttostr(j)+')', ReadStat(BoincStats[i].hoststats[j].d_total), [rfReplaceAll]);
+            line := StringReplace(line, '$BOINCHostvenue('+inttostr(i)+','+inttostr(j)+')', ReadStat(BoincStats[i].hoststats[j].venue), [rfReplaceAll]);
           end;
         end;
       end;
@@ -167,169 +158,107 @@ end;
 procedure TBOINCDataThread.DoBOINCHTTPUpdate(Server: String; serverindex: integer);
 var
   XMLDoc: TXMLDocument;
-  ANode, HostNode: TDOMNode;
+  HostNode: TDOMNode;
   BoincFilename, reqURL, PasswordHash: String;
-  i: integer;
-  exceptionString: string;
+  NewStats: TBoincStats;
+  i: Integer;
+
+  function ReadNode(Parent: TDOMNode; const Name: String): String;
+  var
+    Node: TDOMNode;
+  begin
+    Node := Parent.FindNode(Name);
+    if not Assigned(Node) then
+      raise Exception.Create('Missing XML field ' + Name);
+    Result := stripHtml(Node.TextContent);
+  end;
+
+  procedure FetchXML(const URL: String);
+  begin
+    FreeAndNil(XMLDoc);
+    BoincFilename := GetURL(URL, 60000 * 60);
+    if Terminated then raise EExiting.Create('');
+    if not FileExists(BoincFilename) then
+      raise Exception.Create('No BOINC response file');
+    ReadXMLFile(XMLDoc, BoincFilename);
+    if not Assigned(XMLDoc.DocumentElement) then
+      raise Exception.Create('Empty BOINC response');
+  end;
+
 begin
-  // first get the server config to find the base rpc url
-  reqURL := Server+'get_project_config.php';
-  fDataLock.Enter();
+  XMLDoc := nil;
+  NewStats := Default(TBoincStats);
   try
-    BoincFilename := getUrl(reqURL, 60000*60);
-    if (Terminated) then raise EExiting.Create('');
-    if FileExists(BoincFilename) then
-    begin
-      ReadXMLFile(XMLDoc, BoincFilename);
-      if (XMLDoc.documentElement.hasChildNodes) then
+    try
+      FetchXML(Server + 'get_project_config.php');
+      NewStats.BaseURL := ReadNode(XMLDoc.DocumentElement, 'web_rpc_url_base');
+
+      PasswordHash := MD5Print(MD5String(config.boincAccount[ServerIndex].password +
+        config.boincAccount[ServerIndex].user));
+      reqURL := NewStats.BaseURL + 'lookup_account.php?email_addr=' +
+        config.boincAccount[ServerIndex].user + '&passwd_hash=' + PasswordHash +
+        '&get_opaque_auth=1';
+      FetchXML(reqURL);
+      NewStats.authenticator := ReadNode(XMLDoc.DocumentElement, 'authenticator');
+
+      FetchXML(NewStats.BaseURL + 'show_user.php?auth=' +
+        NewStats.authenticator + '&format=xml');
+      NewStats.id := ReadNode(XMLDoc.DocumentElement, 'id');
+      NewStats.cpid := ReadNode(XMLDoc.DocumentElement, 'cpid');
+      NewStats.create_time := ReadNode(XMLDoc.DocumentElement, 'create_time');
+      NewStats.name := ReadNode(XMLDoc.DocumentElement, 'name');
+      NewStats.country := ReadNode(XMLDoc.DocumentElement, 'country');
+      NewStats.total_credit := ReadNode(XMLDoc.DocumentElement, 'total_credit');
+      NewStats.expavg_credit := ReadNode(XMLDoc.DocumentElement, 'expavg_credit');
+      NewStats.expavg_time := ReadNode(XMLDoc.DocumentElement, 'expavg_time');
+      NewStats.teamid := ReadNode(XMLDoc.DocumentElement, 'teamid');
+      NewStats.url := ReadNode(XMLDoc.DocumentElement, 'url');
+
+      HostNode := XMLDoc.DocumentElement.FindNode('host');
+      i := 0;
+      while Assigned(HostNode) and (i < MaxHosts) do
       begin
-        ANode := XMLDoc.DocumentElement.FindNode('web_rpc_url_base');
-        BoincStats[serverindex].BaseURL := stripHtml(ANode.TextContent);
+        if Assigned(HostNode.FindNode('id')) then
+        begin
+          Inc(i);
+          NewStats.hoststats[i].id := ReadNode(HostNode, 'id');
+          NewStats.hoststats[i].create_time := ReadNode(HostNode, 'create_time');
+          NewStats.hoststats[i].rpc_seqno := ReadNode(HostNode, 'rpc_seqno');
+          NewStats.hoststats[i].rpc_time := ReadNode(HostNode, 'rpc_time');
+          NewStats.hoststats[i].host_cpid := ReadNode(HostNode, 'host_cpid');
+          NewStats.hoststats[i].total_credit := ReadNode(HostNode, 'total_credit');
+          NewStats.hoststats[i].expavg_credit := ReadNode(HostNode, 'expavg_credit');
+          NewStats.hoststats[i].expavg_time := ReadNode(HostNode, 'expavg_time');
+          NewStats.hoststats[i].domain_name := ReadNode(HostNode, 'domain_name');
+          NewStats.hoststats[i].p_ncpus := ReadNode(HostNode, 'p_ncpus');
+          NewStats.hoststats[i].p_vendor := ReadNode(HostNode, 'p_vendor');
+          NewStats.hoststats[i].p_model := ReadNode(HostNode, 'p_model');
+          NewStats.hoststats[i].p_fpops := ReadNode(HostNode, 'p_fpops');
+          NewStats.hoststats[i].p_iops := ReadNode(HostNode, 'p_iops');
+          NewStats.hoststats[i].os_name := ReadNode(HostNode, 'os_name');
+          NewStats.hoststats[i].os_version := ReadNode(HostNode, 'os_version');
+          NewStats.hoststats[i].m_nbytes := ReadNode(HostNode, 'm_nbytes');
+          NewStats.hoststats[i].d_free := ReadNode(HostNode, 'd_free');
+          NewStats.hoststats[i].d_total := ReadNode(HostNode, 'd_total');
+          NewStats.hoststats[i].venue := ReadNode(HostNode, 'venue');
+        end;
+        HostNode := HostNode.NextSibling;
       end;
+    except
+      on EExiting do raise;
+      on E: Exception do
+        NewStats.ErrorText := '[BOINC: ' + E.Message + ']';
+    end;
+
+    fDataLock.Enter;
+    try
+      BoincStats[ServerIndex] := NewStats;
+    finally
+      fDataLock.Leave;
     end;
   finally
-    fDataLock.Leave();
+    XMLDoc.Free;
   end;
-
-  // perform the account lookup to get authenticator string
-  PasswordHash := MD5Print(MD5String(config.boincAccount[ServerIndex].password+config.boincAccount[ServerIndex].user));
-  reqURL := BoincStats[serverindex].BaseURL+'lookup_account.php?email_addr='+config.boincAccount[ServerIndex].user+'&passwd_hash='+PasswordHash+'&get_opaque_auth=1';
-  fDataLock.Enter();
-  try
-    BoincFilename := getUrl(reqURL, 60000*60);
-    if (Terminated) then raise EExiting.Create('');
-    if FileExists(BoincFilename) then
-    begin
-      ReadXMLFile(XMLDoc, BoincFilename);
-      if (XMLDoc.documentElement.hasChildNodes) then
-      begin
-        ANode := XMLDoc.DocumentElement.FindNode('authenticator');
-        BoincStats[serverindex].authenticator := stripHtml(ANode.TextContent);
-      end;
-    end;
-  finally
-    fDataLock.Leave();
-  end;
-
-  // lookup the information on user
-  reqURL := BoincStats[serverindex].BaseURL+'show_user.php?auth='+BoincStats[serverindex].authenticator+'&format=xml';
-  try
-    BoincFilename := getUrl(reqURL, 60000*60);
-    if (Terminated) then raise EExiting.Create('');
-    if FileExists(BoincFilename) then
-    begin
-      ReadXMLFile(XMLDoc, BoincFilename);
-      if (XMLDoc.documentElement.hasChildNodes) then
-      begin
-        fDataLock.Enter();
-        try
-          // this lot should be under the user node. IDK why its working like this
-          ANode := XMLDoc.DocumentElement.FindNode('id');
-          BoincStats[serverindex].id := stripHtml(ANode.TextContent);
-          ANode := XMLDoc.DocumentElement.FindNode('cpid');
-          BoincStats[serverindex].cpid := stripHtml(ANode.TextContent);
-          ANode := XMLDoc.DocumentElement.FindNode('create_time');
-          BoincStats[serverindex].create_time := stripHtml(ANode.TextContent);
-          ANode := XMLDoc.DocumentElement.FindNode('name');
-          BoincStats[serverindex].name := stripHtml(ANode.TextContent);
-          ANode := XMLDoc.DocumentElement.FindNode('country');
-          BoincStats[serverindex].country := stripHtml(ANode.TextContent);
-          ANode := XMLDoc.DocumentElement.FindNode('total_credit');
-          BoincStats[serverindex].total_credit := stripHtml(ANode.TextContent);
-          ANode := XMLDoc.DocumentElement.FindNode('expavg_credit');
-          BoincStats[serverindex].expavg_credit := stripHtml(ANode.TextContent);
-          ANode := XMLDoc.DocumentElement.FindNode('expavg_time');
-          BoincStats[serverindex].expavg_time := stripHtml(ANode.TextContent);
-          ANode := XMLDoc.DocumentElement.FindNode('teamid');
-          BoincStats[serverindex].teamid := stripHtml(ANode.TextContent);
-          ANode := XMLDoc.DocumentElement.FindNode('url');
-          BoincStats[serverindex].url := stripHtml(ANode.TextContent);
-
-          // Now get the host stuff
-          HostNode := XMLDoc.DocumentElement.FindNode('host');
-          i := 0;
-          if HostNode <> nil then
-          repeat
-            Inc(i);
-            ANode := HostNode.FindNode('id');
-            // skip this round if theres no data
-            if ANode = nil then continue;
-            BoincStats[serverindex].hoststats[i].id := stripHtml(ANode.TextContent);
-            ANode := HostNode.FindNode('create_time');
-            BoincStats[serverindex].hoststats[i].create_time := stripHtml(ANode.TextContent);
-            ANode := HostNode.FindNode('rpc_seqno');
-            BoincStats[serverindex].hoststats[i].rpc_seqno := stripHtml(ANode.TextContent);
-            ANode := HostNode.FindNode('rpc_time');
-            BoincStats[serverindex].hoststats[i].rpc_time := stripHtml(ANode.TextContent);
-            ANode := HostNode.FindNode('host_cpid');
-            BoincStats[serverindex].hoststats[i].host_cpid := stripHtml(ANode.TextContent);
-            ANode := HostNode.FindNode('total_credit');
-            BoincStats[serverindex].hoststats[i].total_credit := stripHtml(ANode.TextContent);
-            ANode := HostNode.FindNode('expavg_credit');
-            BoincStats[serverindex].hoststats[i].expavg_credit := stripHtml(ANode.TextContent);
-            ANode := HostNode.FindNode('expavg_time');
-            BoincStats[serverindex].hoststats[i].expavg_time := stripHtml(ANode.TextContent);
-            ANode := HostNode.FindNode('domain_name');
-            BoincStats[serverindex].hoststats[i].domain_name := stripHtml(ANode.TextContent);
-            ANode := HostNode.FindNode('p_ncpus');
-            BoincStats[serverindex].hoststats[i].p_ncpus := stripHtml(ANode.TextContent);
-            ANode := HostNode.FindNode('p_vendor');
-            BoincStats[serverindex].hoststats[i].p_vendor := stripHtml(ANode.TextContent);
-            ANode := HostNode.FindNode('p_model');
-            BoincStats[serverindex].hoststats[i].p_model := stripHtml(ANode.TextContent);
-            ANode := HostNode.FindNode('p_fpops');
-            BoincStats[serverindex].hoststats[i].p_fpops := stripHtml(ANode.TextContent);
-            ANode := HostNode.FindNode('p_iops');
-            BoincStats[serverindex].hoststats[i].p_iops := stripHtml(ANode.TextContent);
-            ANode := HostNode.FindNode('os_name');
-            BoincStats[serverindex].hoststats[i].os_name := stripHtml(ANode.TextContent);
-            ANode := HostNode.FindNode('os_version');
-            BoincStats[serverindex].hoststats[i].os_version := stripHtml(ANode.TextContent);
-            ANode := HostNode.FindNode('m_nbytes');
-            BoincStats[serverindex].hoststats[i].m_nbytes := stripHtml(ANode.TextContent);
-            ANode := HostNode.FindNode('d_free');
-            BoincStats[serverindex].hoststats[i].d_free := stripHtml(ANode.TextContent);
-            ANode := HostNode.FindNode('d_total');
-            BoincStats[serverindex].hoststats[i].d_total := stripHtml(ANode.TextContent);
-            ANode := HostNode.FindNode('venue');
-            BoincStats[serverindex].hoststats[i].venue := stripHtml(ANode.TextContent);
-
-            HostNode := HostNode.NextSibling;
-
-          until (HostNode = nil) or (i >= MaxHosts);
-        finally
-          fDataLock.Leave();
-        end;
-      end;
-    end;
-  except
-    on EExiting do raise;
-    on E: Exception do
-    begin
-      fDataLock.Enter();
-      try
-        case (config.ExceptionOption) of
-        0: exceptionString := '[BOINC: ' + E.Message + ']';
-        1: exceptionString := config.ExceptionText;
-        2: exceptionString := ''
-        end;
-
-        BoincStats[serverindex].id := exceptionString;
-        BoincStats[serverindex].cpid := exceptionString;
-        BoincStats[serverindex].create_time := exceptionString;
-        BoincStats[serverindex].name := exceptionString;
-        BoincStats[serverindex].country := exceptionString;
-        BoincStats[serverindex].total_credit := exceptionString;
-        BoincStats[serverindex].expavg_credit := exceptionString;
-        BoincStats[serverindex].expavg_time := exceptionString;
-        BoincStats[serverindex].teamid := exceptionString;
-        BoincStats[serverindex].url := exceptionString;
-      finally
-        fDataLock.Leave();
-      end;
-    end;
-  end;
-  XMLDoc.Free;
 end;
 
 procedure TBOINCDataThread.DoUpdate;
@@ -341,10 +270,24 @@ begin
         if (config.boincAccount[ServerIndex].server <> '') and (config.boincAccount[ServerIndex].user <> '') and (config.boincAccount[ServerIndex].password <> '') then
           DoBOINCHTTPUpdate(config.boincAccount[ServerIndex].server, ServerIndex)
         else
-          BoincStats[serverindex] := EmptyBoincStats
+        begin
+          fDataLock.Enter;
+          try
+            BoincStats[ServerIndex] := EmptyBoincStats;
+          finally
+            fDataLock.Leave;
+          end;
+        end
   else
     for ServerIndex := 1 to maxBoincAccounts do
-      BoincStats[serverindex] := DisabledBoincStats;
+    begin
+      fDataLock.Enter;
+      try
+        BoincStats[ServerIndex] := DisabledBoincStats;
+      finally
+        fDataLock.Leave;
+      end;
+    end;
 end;
 
 end.

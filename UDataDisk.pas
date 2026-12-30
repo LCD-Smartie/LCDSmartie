@@ -232,17 +232,21 @@ var
   numArgs: Cardinal;
   letter : Cardinal;
   MyKey : string;
-  exceptionString: string;
+  exceptionString, Drive: string;
 begin
   MyKey := HDKeys[HDStat];
   while decodeArgs(Line, MyKey, maxArgs, args, prefix, postfix, numargs) do begin
     try
       RequiredParameters(numargs, 1, 1);
-      letter := ord(upcase(LCDSmartieDisplayForm.Data.change(args[1])[1]));
+      Drive := LCDSmartieDisplayForm.Data.change(args[1]);
+      if Drive = '' then raise Exception.Create('Missing drive letter');
+      letter := Ord(UpCase(Drive[1]));
+      if (letter < FirstDrive) or (letter > LastDrive) then
+        raise Exception.Create('Invalid drive letter');
       Line := prefix;
       fDataLock.Enter();
-      bDoDisk[letter] := true;
       try
+        bDoDisk[letter] := true;
         case HDStat of
           dsHDFree : Line := Line + IntToStr(STHDFree[letter]);
           dsHDUsed : Line := Line + IntToStr(STHDTotal[letter]-STHDFree[letter]);
@@ -270,11 +274,7 @@ begin
     except
       on E: Exception do
       begin
-        case (config.ExceptionOption) of
-        0: exceptionString := '['+ CleanString(MyKey + ': ' + E.Message) + ']';
-        1: exceptionString := config.ExceptionText;
-        2: exceptionString := ''
-        end;
+        exceptionString := PrintException('['+ CleanString(MyKey + ': ' + E.Message) + ']');
         Line := prefix + exceptionString + postfix;
       end;
     end;

@@ -30,13 +30,13 @@ type
     qstatreg2: Array[1..MaxScreens, 1..MaxLines] of String;  //Guarded by dataCs,  data+main thread
     qstatreg3: Array[1..MaxScreens, 1..MaxLines] of String;  //Guarded by dataCs,  data+main thread
     qstatreg4: Array[1..MaxScreens, 1..MaxLines] of String;  //Guarded by dataCs,  data+main thread
-    procedure  ResolveGameVariables(var Line : string; qstattemp: Integer = 1);
   protected
     procedure  DoUpdate; override;
   public
     constructor Create;
     destructor Destroy; override;
     procedure  ResolveVariables(var Line : string); override;
+    procedure ResolveGameVariables(var Line: string; LineNumber, ScreenNumber: Integer);
   end;
 
 implementation
@@ -63,7 +63,8 @@ var
   ScreenCount, LineCount: Integer;
   GameCount : TGameType;
   screenline: String;
-  srvr: String;
+  srvr, QstatPath: String;
+  LaunchResult: UINT;
   sTemp: String;
   exceptionString: string;
 begin
@@ -77,17 +78,22 @@ begin
           if (pos(GameKeys[GameCount], screenline) <> 0) then begin
             if (Terminated) then raise EExiting.Create('');
             srvr := GameCommandLineParams[GameCount];
-            winexec(PChar(extractfilepath(paramstr(0)) +
-              'qstat.exe -P -of txt'
-              + intToStr(ScreenCount) + '-' + intToStr(LineCount) +
-              '.txt -sort F ' + srvr + ' ' + config.gameServer[ScreenCount, LineCount]), sw_hide);
+            QstatPath := ExtractFilePath(ParamStr(0)) + 'qstat.exe';
+            if not FileExists(QstatPath) then
+              raise Exception.Create('qstat.exe not found');
+            LaunchResult := WinExec(PChar('"' + QstatPath + '" -P -of txt' +
+              IntToStr(ScreenCount) + '-' + IntToStr(LineCount) + '.txt -sort F ' +
+              srvr + ' ' + config.gameServer[ScreenCount, LineCount]), SW_HIDE);
+            if LaunchResult <= 31 then
+              raise Exception.Create('qstat.exe could not start (error ' +
+                IntToStr(LaunchResult) + ')');
 
             sleep(1000);
 
             assignfile (fFile2, extractfilepath(paramstr(0)) + 'txt' +
               IntToStr(ScreenCount) + '-' + IntToStr(LineCount) + '.txt');
+            Reset(fFile2);
             try
-              reset (fFile2);
               counter := 1;
               while (not eof(fFile2)) and (counter < 80) do
               begin
@@ -156,11 +162,7 @@ begin
         on E: Exception do
         begin
           fDataLock.Enter();
-          case (config.ExceptionOption) of
-            0: exceptionString := '[Exception: ' + E.Message + ']';
-            1: exceptionString := config.ExceptionText;
-            2: exceptionString := ''
-          end;
+          exceptionString := CacheScreenException('[Game stats: ' + E.Message + ']');
           try
             qstatreg1[ScreenCount, LineCount] := exceptionString;
             qstatreg2[ScreenCount, LineCount] := exceptionString;
@@ -175,22 +177,20 @@ begin
   end;  // screencount
 end;
 
-procedure  TGameDataThread.ResolveGameVariables(var Line : string; qstattemp: Integer = 1);
+procedure TGameDataThread.ResolveGameVariables(var Line: string; LineNumber, ScreenNumber: Integer);
 var
   GameCount : TGameType;
 begin
+  if (ScreenNumber < 1) or (ScreenNumber > MaxScreens) or
+    (LineNumber < 1) or (LineNumber > MaxLines) then Exit;
   for GameCount := MinGame to MaxGame do begin
     if (pos(GameKeys[GameCount], line) <> 0) then begin
       fDataLock.Enter();
       try
-        line := StringReplace(line, GameKeys[GameCount]+'1', qstatreg1[LCDSmartieDisplayForm.activeScreen,
-          qstattemp], [rfReplaceAll]);
-        line := StringReplace(line, GameKeys[GameCount]+'2', qstatreg2[LCDSmartieDisplayForm.activeScreen,
-          qstattemp], [rfReplaceAll]);
-        line := StringReplace(line, GameKeys[GameCount]+'3', qstatreg3[LCDSmartieDisplayForm.activeScreen,
-          qstattemp], [rfReplaceAll]);
-        line := StringReplace(line, GameKeys[GameCount]+'4', qstatreg4[LCDSmartieDisplayForm.activeScreen,
-          qstattemp], [rfReplaceAll]);
+        line := StringReplace(line, GameKeys[GameCount]+'1', RenderCachedScreenValue(qstatreg1[ScreenNumber, LineNumber]), [rfReplaceAll]);
+        line := StringReplace(line, GameKeys[GameCount]+'2', RenderCachedScreenValue(qstatreg2[ScreenNumber, LineNumber]), [rfReplaceAll]);
+        line := StringReplace(line, GameKeys[GameCount]+'3', RenderCachedScreenValue(qstatreg3[ScreenNumber, LineNumber]), [rfReplaceAll]);
+        line := StringReplace(line, GameKeys[GameCount]+'4', RenderCachedScreenValue(qstatreg4[ScreenNumber, LineNumber]), [rfReplaceAll]);
       finally
         fDataLock.Leave();
       end;
@@ -200,7 +200,7 @@ end;
 
 procedure  TGameDataThread.ResolveVariables(var Line : string);
 begin
-  ResolveGameVariables(Line);
+  ResolveGameVariables(Line, 1, LCDSmartieDisplayForm.activeScreen);
 end;
 
 end.

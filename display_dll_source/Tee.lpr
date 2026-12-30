@@ -9,7 +9,7 @@ uses
 
 const
   DLLProjectName = 'Tee Driver DLL';
-  Version = 'v0.2';
+  Version = 'v0.3';
   IniFile = 'Tee.ini';
   MaxDrivers = 10;
 
@@ -36,6 +36,7 @@ type
     MyDLL: HMODULE;
     InitFunc : TInitFunc;
     DoneProc : TDoneProc;
+    FlushProc : TDoneProc;
     SetPositionProc : TSetPositionProc;
     WriteProc : TWriteProc;
     CustomCharProc : TCustomChar;
@@ -112,6 +113,7 @@ begin
       begin
         TeeDrv.ClientDrivers[i].InitFunc := GetProcAddress(TeeDrv.ClientDrivers[i].MyDLL,pchar('DISPLAYDLL_Init'));
         TeeDrv.ClientDrivers[i].DoneProc := GetProcAddress(TeeDrv.ClientDrivers[i].MyDLL,pchar('DISPLAYDLL_Done'));
+        TeeDrv.ClientDrivers[i].FlushProc := GetProcAddress(TeeDrv.ClientDrivers[i].MyDLL,pchar('DISPLAYDLL_Flush'));
         TeeDrv.ClientDrivers[i].SetPositionProc := GetProcAddress(TeeDrv.ClientDrivers[i].MyDLL,pchar('DISPLAYDLL_SetPosition'));
         TeeDrv.ClientDrivers[i].WriteProc := GetProcAddress(TeeDrv.ClientDrivers[i].MyDLL,pchar('DISPLAYDLL_Write'));
         TeeDrv.ClientDrivers[i].CustomCharProc := GetProcAddress(TeeDrv.ClientDrivers[i].MyDLL,pchar('DISPLAYDLL_CustomChar'));
@@ -161,10 +163,26 @@ begin
   end;
 end;
 
+procedure DISPLAYDLL_Flush; stdcall;
+var
+  i: Integer;
+begin
+  if not Assigned(TeeDrv) then Exit;
+  for i := 1 to MaxDrivers do
+    if TeeDrv.ClientDrivers[i].OK and Assigned(TeeDrv.ClientDrivers[i].FlushProc) then
+    try
+      TeeDrv.ClientDrivers[i].FlushProc;
+    except
+      // Continue flushing the remaining displays.
+    end;
+end;
+
 procedure DISPLAYDLL_Done(); stdcall;
 var
   i: integer;
 begin
+  if not Assigned(TeeDrv) then Exit;
+  DISPLAYDLL_Flush;
   for i := 1 to MaxDrivers do
   begin
     if not (TeeDrv.ClientDrivers[i].MyDLL = 0) then
@@ -361,6 +379,7 @@ DISPLAYDLL_SetPosition,
 DISPLAYDLL_DefaultParameters,
 DISPLAYDLL_Usage,
 DISPLAYDLL_DriverName,
+DISPLAYDLL_Flush,
 DISPLAYDLL_Done,
 DISPLAYDLL_Init;
 

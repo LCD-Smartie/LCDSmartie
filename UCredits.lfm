@@ -1,155 +1,151 @@
 object CreditsForm: TCreditsForm
   Left = 1082
-  Height = 345
+  Height = 470
   Top = 336
-  Width = 285
-  BorderIcons = []
-  BorderStyle = bsNone
-  Caption = 'LCD Smartie Info'
-  ClientHeight = 345
-  ClientWidth = 285
+  Width = 516
+  BorderIcons = [biSystemMenu]
+  BorderStyle = bsDialog
+  Caption = 'LCD Smartie Credits'
+  ClientHeight = 470
+  ClientWidth = 516
   Color = clBtnFace
   Font.Color = clWindowText
-  Font.Height = -11
-  Font.Name = 'MS Sans Serif'
-  OnClick = CloseClick
-  OnClose = FormClose
+  Font.Height = -13
+  Font.Name = 'Segoe UI'
   OnCreate = FormCreate
   Position = poScreenCenter
-  LCLVersion = '3.0.0.1'
   object RootPanel: TPanel
     Left = 0
-    Height = 345
+    Height = 470
     Top = 0
-    Width = 285
+    Width = 516
     Align = alClient
-    BevelInner = bvRaised
-    ClientHeight = 345
-    ClientWidth = 285
+    BevelOuter = bvNone
+    DoubleBuffered = True
     ParentBackground = False
     TabOrder = 0
-    OnClick = CloseClick
-    object OrigLabel: TLabel
-      Left = 14
-      Height = 16
-      Top = 174
-      Width = 165
-      Caption = 'Original Author:  BasieP'
-      Font.Color = clWindowText
-      Font.Height = -13
-      Font.Name = 'MS Sans Serif'
-      Font.Style = [fsBold]
-      ParentColor = False
-      ParentFont = False
-      OnClick = CloseClick
-    end
     object Image1: TImage
-      Left = 13
-      Height = 149
-      Top = 14
-      Width = 255
+      Left = 16
+      Height = 150
+      Top = 12
+      Width = 484
       Center = True
-      OnClick = CloseClick
+      Proportional = True
     end
-    object Label3: TLabel
-      Left = 14
-      Height = 13
-      Top = 290
-      Width = 35
-      Caption = 'Links:'
-      Font.Color = clWindowText
-      Font.Height = -11
-      Font.Name = 'MS Sans Serif'
+    object OrigLabel: TLabel
+      Left = 16
+      Height = 24
+      Top = 164
+      Width = 484
+      Alignment = taCenter
+      AutoSize = False
+      Caption = 'Original author: BasieP'
+      Font.Height = -16
       Font.Style = [fsBold]
-      ParentColor = False
       ParentFont = False
-      OnClick = CloseClick
+    end
+    object CoreGroup: TGroupBox
+      Left = 16
+      Height = 124
+      Top = 196
+      Width = 484
+      Caption = 'Core Development'
+      TabOrder = 0
+      object CoreColumn1: TLabel
+        Left = 16
+        Top = 10
+        Width = 220
+        Height = 92
+        AutoSize = False
+        Caption = 'Afonso Infante'#13#10'Anthony Blakemore'#13#10'Carlo Adami'#13#10'Chris Lansley'
+        Font.Height = -16
+        ParentFont = False
+        Layout = tlTop
+      end
+      object CoreColumn2: TLabel
+        Left = 246
+        Top = 10
+        Width = 220
+        Height = 92
+        AutoSize = False
+        Caption = 'Cristiano Vaccarini'#13#10'Mike van Meeteren'#13#10'Nikos Georgousis'
+        Font.Height = -16
+        ParentFont = False
+        Layout = tlTop
+      end
+    end
+    object SupportGroup: TGroupBox
+      Left = 16
+      Height = 68
+      Top = 328
+      Width = 484
+      Caption = 'Program Support'
+      TabOrder = 1
+      object SupportPaintBox: TPaintBox
+        Left = 2
+        Height = 47
+        Top = 2
+        Width = 480
+        Align = alClient
+        Font.Height = -15
+        Font.Style = [fsBold]
+        ParentFont = False
+        OnPaint = SupportPaintBoxPaint
+      end
     end
     object HTMLLabel: TLabel
       Cursor = crHandPoint
       Left = 16
-      Height = 13
+      Top = 410
       Hint = 'https://lcdsmartie.sourceforge.net'
-      Top = 302
-      Width = 100
       Caption = 'LCD Smartie Website'
-      Font.CharSet = ANSI_CHARSET
       Font.Color = clBlue
-      Font.Height = -11
-      Font.Name = 'Tahoma'
       Font.Style = [fsUnderline]
-      ParentColor = False
       ParentFont = False
-      ParentShowHint = False
       ShowHint = True
       OnClick = HTMLLabelClick
     end
     object ForumLabel: TLabel
       Cursor = crHandPoint
-      Left = 172
-      Height = 13
+      Left = 190
+      Top = 410
       Hint = 'https://www.lcdsmartie.org'
-      Top = 302
-      Width = 96
       Caption = 'LCD Smartie Forums'
-      Font.CharSet = ANSI_CHARSET
       Font.Color = clBlue
-      Font.Height = -11
-      Font.Name = 'Tahoma'
       Font.Style = [fsUnderline]
-      ParentColor = False
       ParentFont = False
-      ParentShowHint = False
       ShowHint = True
       OnClick = ForumLabelClick
     end
     object ThisVersion: TLabel
       Cursor = crHandPoint
-      Left = 16
-      Height = 13
-      Hint = 'https://github.com/stokie-ant/lcdsmartie-laz'
-      Top = 320
-      Width = 79
+      Left = 365
+      Top = 410
+      Hint = 'https://github.com/LCD-Smartie/LCDSmartie'
       Caption = 'LCD Smartie dev'
-      Font.CharSet = ANSI_CHARSET
       Font.Color = clBlue
-      Font.Height = -11
-      Font.Name = 'Tahoma'
       Font.Style = [fsUnderline]
-      ParentColor = False
       ParentFont = False
-      ParentShowHint = False
       ShowHint = True
       OnClick = ThisVersionClick
     end
-    object ScrollPanel: TPanel
-      Left = 14
-      Height = 93
-      Top = 193
-      Width = 253
-      ClientHeight = 93
-      ClientWidth = 253
-      ParentBackground = False
-      TabOrder = 0
-      object CreditPaintBox: TPaintBox
-        Left = 1
-        Height = 91
-        Top = 1
-        Width = 251
-        Align = alClient
-        Font.Color = clWindowText
-        Font.Height = -11
-        Font.Name = 'MS Sans Serif'
-        Font.Style = [fsBold]
-        ParentFont = False
-        OnClick = CloseClick
-      end
+    object OKButton: TButton
+      Left = 203
+      Height = 29
+      Top = 432
+      Width = 110
+      Caption = 'OK'
+      Cancel = True
+      Default = True
+      ModalResult = 1
+      TabOrder = 2
     end
   end
   object Timer1: TTimer
-    Interval = 50
+    Enabled = False
+    Interval = 16
     OnTimer = Timer1Timer
-    Left = 240
-    Top = 164
+    Left = 472
+    Top = 16
   end
 end
