@@ -79,7 +79,7 @@ Choose a destination and save the drawing. To put the character on a screen, ass
 
 ## Plugins — more information for your displays
 
-Plugins extend the program with extra data and capabilities. Copy compatible plugin files to the `plugins` folder, or explore the included plugins in Setup. Select a plugin to see its available functions and examples. V2 plugins can provide guided function selection, named arguments and saved per-INI settings. Configure preferences such as a weather location once, then insert commands into your screen lines.
+Plugins extend the program with extra data and capabilities. Copy compatible plugin files to the `plugins` folder, or explore the included plugins in Setup. Select a plugin to see its available functions and examples. V2 plugins can provide guided function selection, descriptive argument fields, named function calls and saved per-INI settings. Configure preferences such as a weather location once, then insert commands into your screen lines.
 
 For example, `$dll(wttr,1,,temp)` returns a weather temperature using the configured default location, and `$dll(vu,1,,)` returns the Windows playback peak level. An example can be inserted directly and adjusted using the argument fields. Existing numbered `$dll` commands remain supported for V1 and V2 plugins.
 
